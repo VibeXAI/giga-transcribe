@@ -82,14 +82,14 @@ export function ModelPickerModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[88vh] w-full flex-col overflow-hidden sm:max-w-[min(56rem,calc(100vw-2rem))]">
+        <DialogHeader className="shrink-0 pr-6">
           <DialogTitle>{t.modelModalTitle}</DialogTitle>
           <DialogDescription>{t.modelModalDescription}</DialogDescription>
         </DialogHeader>
 
-        <div className="rounded-lg border">
-          <Table>
+        <div className="min-h-0 min-w-0 w-full flex-1 overflow-auto rounded-lg border">
+          <Table className="min-w-[680px]">
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead>{t.colModel}</TableHead>

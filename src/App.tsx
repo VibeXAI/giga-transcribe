@@ -1,4 +1,3 @@
-import { History } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileDropzone } from '@/components/FileDropzone';
 import { GithubIcon } from '@/components/GithubIcon';
@@ -15,7 +14,6 @@ import {
   getAllCachedModelIds,
   requestPersistentStorage,
 } from '@/lib/cache';
-import { formatHms } from '@/lib/exporters';
 import {
   clearHistory,
   deleteHistoryEntry,
@@ -481,50 +479,6 @@ export function App() {
 
           {/* Preview-focused result card with statistics & multi-format downloads */}
           <ResultCard t={t} result={result} />
-
-          {/* Subtle recent history strip when idle */}
-          {!isRunning && historyItems.length > 0 && (
-            <section className="pt-2">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <History className="size-3.5" />
-                  {t.historyTitle}
-                </span>
-                {historyItems.length > 3 && (
-                  <button
-                    type="button"
-                    onClick={() => setHistoryOpen(true)}
-                    className="cursor-pointer text-xs font-medium text-primary hover:underline"
-                  >
-                    {t.historyButton} ({historyItems.length})
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {historyItems.slice(0, 3).map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => setResult(entry.result)}
-                    className="flex cursor-pointer flex-col justify-between rounded-xl border bg-card p-3 text-left transition hover:border-primary/50"
-                  >
-                    <p className="truncate text-xs font-semibold">{entry.result.fileName}</p>
-                    <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
-                      {entry.previewText}
-                    </p>
-                    <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
-                      <span>
-                        {entry.wordCount} {t.wordsShort}
-                      </span>
-                      <span>·</span>
-                      <span>{formatHms(entry.result.durationSec)}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
         </main>
 
         <footer className="mt-auto border-t py-4 text-xs text-muted-foreground">
