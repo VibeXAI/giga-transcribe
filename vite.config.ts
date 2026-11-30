@@ -9,19 +9,23 @@ import { VitePWA } from 'vite-plugin-pwa';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ORT_DIST_DIR = resolve(__dirname, 'node_modules/onnxruntime-web/dist');
 
-const ORT_SAME_ORIGIN_MJS_FILES = [
+/**
+ * Complete set of ONNX Runtime Web WASM + ESM glue files required by
+ * `onnxruntime-web/webgpu` (`.asyncify`, `.jspi`, `.jsep`, and plain fallback for older Safari).
+ * Bundling them directly under `dist/ort/` avoids external CDN blocks and SPA HTML fallback errors.
+ */
+const ORT_RUNTIME_FILES = [
+  'ort-wasm-simd-threaded.asyncify.mjs',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+  'ort-wasm-simd-threaded.jspi.mjs',
   'ort-wasm-simd-threaded.jsep.mjs',
   'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.wasm',
 ];
 
-/**
- * Serves ONNX Runtime Web assets from `/ort/` in dev/preview, copies the tiny (72 KB)
- * `.mjs` pthread worker glue into `dist/ort/` so multi-threaded WASM workers stay same-origin,
- * and strips redundant auto-emitted 29 MB `.wasm` bundles from `dist/assets/`.
- */
 function ortRuntimePlugin(): Plugin {
   return {
-    name: 'ort-runtime-optimizer',
+    name: 'ort-runtime-static',
     configureServer(server) {
       server.middlewares.use('/ort', (req, res, next) => {
         const cleanPath = (req.url ?? '').split('?')[0].replace(/^\/+/, '');
@@ -37,13 +41,14 @@ function ortRuntimePlugin(): Plugin {
         if (cleanPath.endsWith('.wasm')) {
           res.setHeader('Content-Type', 'application/wasm');
         } else if (cleanPath.endsWith('.mjs') || cleanPath.endsWith('.js')) {
-          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         }
         res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
         res.end(readFileSync(filePath));
       });
     },
     generateBundle(_options, bundle) {
+      // Remove duplicate auto-emitted hashed .wasm files from dist/assets/ since dist/ort/ serves them cleanly
       for (const fileName of Object.keys(bundle)) {
         if (/ort-wasm-.*\.wasm$/.test(fileName)) {
           delete bundle[fileName];
@@ -54,7 +59,7 @@ function ortRuntimePlugin(): Plugin {
       const outDir = options.dir ?? resolve(__dirname, 'dist');
       const targetDir = join(outDir, 'ort');
       mkdirSync(targetDir, { recursive: true });
-      for (const file of ORT_SAME_ORIGIN_MJS_FILES) {
+      for (const file of ORT_RUNTIME_FILES) {
         const src = join(ORT_DIST_DIR, file);
         if (existsSync(src)) {
           copyFileSync(src, join(targetDir, file));
@@ -104,13 +109,18 @@ export default defineConfig({
         ],
       },
       workbox: {
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        navigateFallbackDenylist: [/^\/ort\//],
         globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
+        globIgnores: ['**/ort/*.wasm'],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@.*\/dist\/.*\.(wasm|mjs)$/,
+            urlPattern: /\/ort\/.*\.(wasm|mjs)$/,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'ort-wasm-runtime-v1',
+              cacheName: 'ort-wasm-runtime-v2',
               cacheableResponse: {
                 statuses: [0, 200],
               },

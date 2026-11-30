@@ -25,9 +25,6 @@ import { getModelById, SILERO_VAD_MODEL } from '../models/catalog';
 const MAX_TOKENS_PER_FRAME = 3;
 const RNNT_PRED_HIDDEN = 320;
 const RNNT_PRED_LAYERS = 1;
-const ORT_CDN_WASM_URL =
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.jsep.wasm';
-const ORT_WASM_EXPECTED_BYTES = 29_520_970;
 
 interface LoadedGigaAmCtc {
   kind: 'gigaam-ctc';
@@ -69,9 +66,9 @@ function post(msg: WorkerResponse): void {
 }
 
 /**
- * Configure ONNX Runtime Web so:
- * 1. Same-origin `/ort/` serves the tiny `.mjs` worker glue (avoiding Cross-Origin Worker SecurityError!).
- * 2. In production, the `.wasm` binary is fetched once and cached persistently in Cache API via `wasmBinary`.
+ * Configure ONNX Runtime Web so all `.mjs` and `.wasm` runtime files (`asyncify`, `jspi`, plain)
+ * load directly from same-origin `./ort/` via streaming compilation — zero external CDN dependency
+ * and zero `.mjs`/`.wasm` variant mismatch.
  */
 async function ensureOrtConfigured(ortWasmBaseUrl: string): Promise<void> {
   if (ortInitializedPromise) return ortInitializedPromise;
@@ -81,31 +78,18 @@ async function ensureOrtConfigured(ortWasmBaseUrl: string): Promise<void> {
     ort.env.wasm.simd = true;
     ort.env.wasm.proxy = false;
 
-    const sameOriginMjs = ortWasmBaseUrl.startsWith(self.location.origin);
-    if (self.crossOriginIsolated && sameOriginMjs) {
+    const sameOrigin = ortWasmBaseUrl.startsWith(self.location.origin);
+    if (self.crossOriginIsolated && sameOrigin) {
       ort.env.wasm.numThreads = Math.min(4, Math.max(1, navigator.hardwareConcurrency || 4));
     } else {
       ort.env.wasm.numThreads = 1;
     }
 
-    // In production static deployments, pre-fetch & cache the WASM binary into wasmBinary
-    // while keeping same-origin .mjs glue files in ./ort/
-    if (!import.meta.env.DEV && !ort.env.wasm.wasmBinary) {
-      try {
-        const wasmBuf = await fetchAndCacheArrayBuffer(ORT_CDN_WASM_URL, ORT_WASM_EXPECTED_BYTES);
-        ort.env.wasm.wasmBinary = wasmBuf;
-      } catch {
-        // Fallback to direct URL resolution if custom local server hosts .wasm inside ./ort/
-      }
-    }
-
     env.allowLocalModels = false;
     env.useBrowserCache = true;
+    env.useWasmCache = false;
     if (env.backends?.onnx?.wasm) {
       env.backends.onnx.wasm.wasmPaths = ortWasmBaseUrl;
-      if (ort.env.wasm.wasmBinary) {
-        env.backends.onnx.wasm.wasmBinary = ort.env.wasm.wasmBinary;
-      }
     }
   })();
 
