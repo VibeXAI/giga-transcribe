@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { decodeTokenIds, greedyDecodeCtc, parseGigaAmVocab } from '../src/lib/gigaam-decode';
+import {
+  decodeTokenIds,
+  greedyDecodeCtc,
+  hasNonFiniteValues,
+  parseGigaAmVocab,
+} from '../src/lib/gigaam-decode';
 
 describe('GigaAM vocabulary and CTC greedy decoding', () => {
   const sampleVocabText = [
@@ -39,5 +44,11 @@ describe('GigaAM vocabulary and CTC greedy decoding', () => {
 
     const text = greedyDecodeCtc(logProbs, T, V, T, vocab);
     expect(text).toBe('Привет, мир!');
+  });
+
+  it('detects NaN/Infinity in broken GPU buffers via hasNonFiniteValues', () => {
+    expect(hasNonFiniteValues(new Float32Array([0.1, -2.3, 4.5]))).toBe(false);
+    expect(hasNonFiniteValues(new Float32Array([0.1, Number.NaN, 4.5]))).toBe(true);
+    expect(hasNonFiniteValues(new Float32Array([Number.POSITIVE_INFINITY]))).toBe(true);
   });
 });

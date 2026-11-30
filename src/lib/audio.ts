@@ -1,11 +1,11 @@
-import { ALL_FORMATS, AudioSampleSink, BlobSource, Input } from 'mediabunny';
+import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import { SAMPLE_RATE } from './mel';
 
 export interface ExtractedAudio {
   pcm: Float32Array;
   durationSec: number;
   sampleRate: number;
-  method: 'wav-stream' | 'mediabunny-stream' | 'webaudio-fallback';
+  method: 'wav-stream' | 'mediabunny-stream' | 'webaudio';
 }
 
 export function formatBytes(bytes: number): string {
@@ -21,8 +21,31 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
+ * Gently normalize quiet recordings (e.g. laptop/phone microphones) so VAD and ASR
+ * receive healthy signal amplitude without clipping loud audio.
+ */
+export function normalizeAudioGain(pcm: Float32Array): { pcm: Float32Array; peak: number } {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const abs = Math.abs(pcm[i]);
+    if (abs > peak) peak = abs;
+  }
+
+  if (peak > 0.0005 && peak < 0.35) {
+    const gain = Math.min(15.0, 0.85 / peak);
+    for (let i = 0; i < pcm.length; i++) {
+      const scaled = pcm[i] * gain;
+      pcm[i] = scaled > 1 ? 1 : scaled < -1 ? -1 : scaled;
+    }
+    return { pcm, peak: Math.min(1, peak * gain) };
+  }
+
+  return { pcm, peak };
+}
+
+/**
  * Linear resampler from srcRate -> dstRate (16 kHz) with fractional phase continuity
- * across streamed chunks so large videos can be downsampled packet-by-packet.
+ * across streamed packets.
  */
 class StreamingResampler {
   private readonly ratio: number;
@@ -67,14 +90,14 @@ class StreamingResampler {
   }
 }
 
-/** Growable Float32Array accumulator avoiding quadratic reallocations. */
 class Float32Appender {
   private chunks: Float32Array[] = [];
   private totalLength = 0;
 
   push(chunk: Float32Array): void {
     if (chunk.length === 0) return;
-    this.chunks.push(chunk);
+    // Copy subarray view into compact standalone slice so large backing buffers aren't retained
+    this.chunks.push(chunk.slice());
     this.totalLength += chunk.length;
   }
 
@@ -91,8 +114,7 @@ class Float32Appender {
 }
 
 /**
- * Stream-parse a standard PCM/Float WAV file directly via File.slice() in ~1 MB blocks
- * without loading the entire file into RAM.
+ * Stream-parse uncompressed PCM/Float WAV directly via File.slice() in ~1 MB blocks.
  */
 async function tryExtractWavStreaming(
   file: File,
@@ -104,10 +126,18 @@ async function tryExtractWavStreaming(
   const headerBuf = await file.slice(0, Math.min(file.size, 65536)).arrayBuffer();
   const view = new DataView(headerBuf);
 
-  const riff =
-    String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
-  const wave =
-    String.fromCharCode(view.getUint8(8), view.getUint8(9), view.getUint8(10), view.getUint8(11));
+  const riff = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  const wave = String.fromCharCode(
+    view.getUint8(8),
+    view.getUint8(9),
+    view.getUint8(10),
+    view.getUint8(11),
+  );
   if (riff !== 'RIFF' || wave !== 'WAVE') return null;
 
   let offset = 12;
@@ -142,7 +172,6 @@ async function tryExtractWavStreaming(
     offset = bodyStart + chunkSize + (chunkSize & 1);
   }
 
-  // Only handle uncompressed PCM (1) 16-bit/24-bit or IEEE float (3) 32-bit
   const supported =
     dataOffset > 0 &&
     numChannels > 0 &&
@@ -156,7 +185,6 @@ async function tryExtractWavStreaming(
   const resampler = new StreamingResampler(sampleRate, SAMPLE_RATE);
   const out = new Float32Appender();
 
-  // Read in ~1 MB aligned slices
   const sliceFrames = Math.max(1024, Math.floor((1024 * 1024) / blockAlign));
   const sliceBytes = sliceFrames * blockAlign;
   let readBytes = 0;
@@ -169,7 +197,9 @@ async function tryExtractWavStreaming(
     const alignedLen = Math.floor((endByte - readBytes) / blockAlign) * blockAlign;
     if (alignedLen <= 0) break;
 
-    const chunkBuf = await file.slice(dataOffset + readBytes, dataOffset + readBytes + alignedLen).arrayBuffer();
+    const chunkBuf = await file
+      .slice(dataOffset + readBytes, dataOffset + readBytes + alignedLen)
+      .arrayBuffer();
     const dv = new DataView(chunkBuf);
     const frames = alignedLen / blockAlign;
     const mono = new Float32Array(frames);
@@ -199,7 +229,8 @@ async function tryExtractWavStreaming(
     onProgress?.(Math.min(1, readBytes / dataSize));
   }
 
-  const pcm = out.toFloat32Array();
+  const rawPcm = out.toFloat32Array();
+  const { pcm } = normalizeAudioGain(rawPcm);
   return {
     pcm,
     durationSec: pcm.length / SAMPLE_RATE,
@@ -209,16 +240,14 @@ async function tryExtractWavStreaming(
 }
 
 /**
- * Stream-extract audio track from MP4, MKV, MOV, WebM, MP3, M4A, OGG, FLAC, TS
- * directly off disk via Mediabunny's BlobSource + WebCodecs AudioDecoder.
- * Never loads the video stream into memory!
+ * Stream-extract audio track from large video/audio files directly off disk via
+ * Mediabunny's BlobSource + AudioBufferSink (handles both planar & interleaved WebCodecs formats).
  */
 async function tryExtractWithMediabunny(
   file: File,
   onProgress?: (fraction: number) => void,
   signal?: AbortSignal,
 ): Promise<ExtractedAudio | null> {
-  // Mediabunny decoding relies on WebCodecs AudioDecoder
   if (typeof AudioDecoder === 'undefined') {
     return null;
   }
@@ -240,64 +269,59 @@ async function tryExtractWithMediabunny(
     }
 
     const totalDuration = await input.computeDuration().catch(() => 0);
-    const sink = new AudioSampleSink(audioTrack);
+    const sink = new AudioBufferSink(audioTrack);
     const out = new Float32Appender();
     let resampler: StreamingResampler | null = null;
     let lastReportTime = 0;
 
-    for await (const sample of sink.samples()) {
+    for await (const wrapped of sink.buffers()) {
       if (signal?.aborted) {
-        sample.close();
         throw new DOMException('Audio extraction cancelled', 'AbortError');
       }
 
-      try {
-        const frames = sample.numberOfFrames;
-        const channels = sample.numberOfChannels;
-        if (frames <= 0 || channels <= 0) continue;
+      const audioBuf = wrapped.buffer;
+      const frames = audioBuf.length;
+      const channels = audioBuf.numberOfChannels;
+      if (frames <= 0 || channels <= 0) continue;
 
-        if (!resampler) {
-          resampler = new StreamingResampler(sample.sampleRate, SAMPLE_RATE);
-        }
+      if (!resampler) {
+        resampler = new StreamingResampler(audioBuf.sampleRate, SAMPLE_RATE);
+      }
 
-        const mono = new Float32Array(frames);
-        const planeBuf = new Float32Array(frames);
-
+      let mono: Float32Array;
+      if (channels === 1) {
+        mono = audioBuf.getChannelData(0);
+      } else {
+        mono = new Float32Array(frames);
+        const inv = 1 / channels;
         for (let ch = 0; ch < channels; ch++) {
-          sample.copyTo(planeBuf, {
-            planeIndex: ch,
-            format: 'f32-planar',
-          });
-          if (ch === 0) {
-            mono.set(planeBuf);
-          } else {
-            for (let i = 0; i < frames; i++) {
-              mono[i] += planeBuf[i];
-            }
-          }
-        }
-
-        if (channels > 1) {
-          const inv = 1 / channels;
+          const chData = audioBuf.getChannelData(ch);
           for (let i = 0; i < frames; i++) {
-            mono[i] *= inv;
+            mono[i] += chData[i] * inv;
           }
         }
+      }
 
-        out.push(resampler.process(mono));
+      out.push(resampler.process(mono));
 
-        const now = performance.now();
-        if (onProgress && totalDuration > 0 && now - lastReportTime > 80) {
-          const pos = Math.max(0, sample.timestamp + sample.duration);
-          onProgress(Math.min(0.99, pos / totalDuration));
-          lastReportTime = now;
-        }
-      } finally {
-        sample.close();
+      const now = performance.now();
+      if (onProgress && totalDuration > 0 && now - lastReportTime > 80) {
+        const pos = Math.max(0, wrapped.timestamp + wrapped.duration);
+        onProgress(Math.min(0.99, pos / totalDuration));
+        lastReportTime = now;
       }
     }
 
-    const pcm = out.toFloat32Array();
+    const rawPcm = out.toFloat32Array();
+    if (rawPcm.length === 0) {
+      return null;
+    }
+
+    const { pcm, peak } = normalizeAudioGain(rawPcm);
+    if (peak === 0) {
+      return null;
+    }
+
     onProgress?.(1);
     return {
       pcm,
@@ -311,8 +335,9 @@ async function tryExtractWithMediabunny(
 }
 
 /**
- * Fallback decoder using Web Audio API for browsers without WebCodecs
- * or audio codecs unsupported by Mediabunny.
+ * Native browser Web Audio decoder + OfflineAudioContext 16 kHz resampler.
+ * Ideal for microphone recordings (MediaRecorder WebM/MP4), MP3/M4A/OGG voice notes,
+ * and as a universal fallback.
  */
 async function extractWithWebAudio(
   file: File,
@@ -323,14 +348,16 @@ async function extractWithWebAudio(
     throw new DOMException('Audio extraction cancelled', 'AbortError');
   }
 
-  onProgress?.(0.1);
+  onProgress?.(0.15);
   const arrayBuffer = await file.arrayBuffer();
   if (signal?.aborted) {
     throw new DOMException('Audio extraction cancelled', 'AbortError');
   }
 
-  onProgress?.(0.4);
-  const audioCtx = new AudioContext();
+  onProgress?.(0.45);
+  const AudioContextCtor =
+    window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const audioCtx = new AudioContextCtor();
   let decoded: AudioBuffer;
   try {
     decoded = await audioCtx.decodeAudioData(arrayBuffer);
@@ -348,19 +375,18 @@ async function extractWithWebAudio(
   const rendered = await offline.startRendering();
 
   onProgress?.(1);
-  const pcm = rendered.getChannelData(0).slice();
+  const rawPcm = rendered.getChannelData(0).slice();
+  const { pcm } = normalizeAudioGain(rawPcm);
   return {
     pcm,
     durationSec: pcm.length / SAMPLE_RATE,
     sampleRate: SAMPLE_RATE,
-    method: 'webaudio-fallback',
+    method: 'webaudio',
   };
 }
 
 /**
- * Extract 16 kHz mono float32 PCM locally from any supported video or audio File.
- * Prefers streaming parsers (WAV stream / Mediabunny WebCodecs) so gigabyte videos
- * never load their video stream into RAM.
+ * Extract normalized 16 kHz mono float32 PCM locally from any video/audio File or mic recording.
  */
 export async function extractAudio16kMono(
   file: File,
@@ -370,17 +396,33 @@ export async function extractAudio16kMono(
   },
 ): Promise<ExtractedAudio> {
   const { onProgress, signal } = options ?? {};
+  const lowerName = file.name.toLowerCase();
 
-  // 1. Direct streaming WAV fast path
-  if (file.name.toLowerCase().endsWith('.wav') || file.type === 'audio/wav') {
+  // 1. Streaming WAV reader (any size, O(1) memory, works in Node & Browser)
+  if (lowerName.endsWith('.wav') || file.type === 'audio/wav' || file.type === 'audio/x-wav') {
     const wavResult = await tryExtractWavStreaming(file, onProgress, signal);
-    if (wavResult) return wavResult;
+    if (wavResult && wavResult.pcm.length > 0) return wavResult;
   }
 
-  // 2. Streaming container demuxer + WebCodecs AudioDecoder (handles multi-GB MP4/MKV/MOV/WebM/MP3/M4A/OGG/FLAC)
+  // 2. For compact files (<= 35 MB, e.g. MediaRecorder mic blobs, voice notes, short clips)
+  // that aren't MKV/AVI/TS, native Web Audio C++ decoding is fastest and handles durationless WebM blobs reliably.
+  const isMicOrCompact =
+    file.size <= 35 * 1024 * 1024 && !/\.(mkv|avi|ts|flv)$/i.test(lowerName);
+
+  if (isMicOrCompact && typeof window !== 'undefined' && 'AudioContext' in window) {
+    try {
+      const decoded = await extractWithWebAudio(file, onProgress, signal);
+      if (decoded.pcm.length > 0) return decoded;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      // Fall through to Mediabunny if Web Audio couldn't decode container
+    }
+  }
+
+  // 3. Streaming Mediabunny demuxer + WebCodecs AudioBufferSink (for large MP4/MKV/MOV/WebM/MP3/FLAC)
   try {
     const streamed = await tryExtractWithMediabunny(file, onProgress, signal);
-    if (streamed) return streamed;
+    if (streamed && streamed.pcm.length > 0) return streamed;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
@@ -388,9 +430,8 @@ export async function extractAudio16kMono(
     if (err instanceof Error && err.message === 'NO_AUDIO_TRACK') {
       throw new Error('No audio track found in the selected file.');
     }
-    // Fall through to Web Audio fallback for unsupported formats/codecs
   }
 
-  // 3. Browser Web Audio API fallback
+  // 4. Final fallback to Web Audio API
   return extractWithWebAudio(file, onProgress, signal);
 }

@@ -1,11 +1,12 @@
 /// <reference lib="webworker" />
 
 import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
-import * as ort from 'onnxruntime-web';
+import * as ort from 'onnxruntime-web/webgpu';
 import { fetchAndCacheArrayBuffer, fetchAndCacheText } from '../lib/cache';
 import {
   decodeTokenIds,
   greedyDecodeCtc,
+  hasNonFiniteValues,
   parseGigaAmVocab,
   type GigaAmVocab,
 } from '../lib/gigaam-decode';
@@ -24,10 +25,14 @@ import { getModelById, SILERO_VAD_MODEL } from '../models/catalog';
 const MAX_TOKENS_PER_FRAME = 3;
 const RNNT_PRED_HIDDEN = 320;
 const RNNT_PRED_LAYERS = 1;
+const ORT_CDN_WASM_URL =
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.jsep.wasm';
+const ORT_WASM_EXPECTED_BYTES = 29_520_970;
 
 interface LoadedGigaAmCtc {
   kind: 'gigaam-ctc';
   modelId: string;
+  modelBuffer: ArrayBuffer;
   session: ort.InferenceSession;
   vocab: GigaAmVocab;
   backend: ExecutionBackend;
@@ -36,6 +41,7 @@ interface LoadedGigaAmCtc {
 interface LoadedGigaAmRnnt {
   kind: 'gigaam-rnnt';
   modelId: string;
+  encoderBuffer: ArrayBuffer;
   encoder: ort.InferenceSession;
   decoder: ort.InferenceSession;
   joint: ort.InferenceSession;
@@ -52,7 +58,7 @@ interface LoadedWhisper {
 
 type LoadedModel = LoadedGigaAmCtc | LoadedGigaAmRnnt | LoadedWhisper;
 
-let ortConfigured = false;
+let ortInitializedPromise: Promise<void> | null = null;
 let sileroSession: ort.InferenceSession | null = null;
 let activeModel: LoadedModel | null = null;
 let preloadAbortController: AbortController | null = null;
@@ -62,26 +68,48 @@ function post(msg: WorkerResponse): void {
   self.postMessage(msg);
 }
 
-function configureOrt(ortWasmBaseUrl: string): void {
-  if (ortConfigured) return;
-  ort.env.wasm.wasmPaths = ortWasmBaseUrl;
-  ort.env.wasm.simd = true;
-  ort.env.wasm.proxy = false;
-  // Use multi-threading only when COOP/COEP SharedArrayBuffer isolation is active
-  if (self.crossOriginIsolated) {
-    ort.env.wasm.numThreads = Math.min(4, Math.max(1, navigator.hardwareConcurrency || 4));
-  } else {
-    ort.env.wasm.numThreads = 1;
-  }
+/**
+ * Configure ONNX Runtime Web so:
+ * 1. Same-origin `/ort/` serves the tiny `.mjs` worker glue (avoiding Cross-Origin Worker SecurityError!).
+ * 2. In production, the `.wasm` binary is fetched once and cached persistently in Cache API via `wasmBinary`.
+ */
+async function ensureOrtConfigured(ortWasmBaseUrl: string): Promise<void> {
+  if (ortInitializedPromise) return ortInitializedPromise;
 
-  // Align @huggingface/transformers ONNX backend settings
-  env.allowLocalModels = false;
-  env.useBrowserCache = true;
-  if (env.backends?.onnx?.wasm) {
-    env.backends.onnx.wasm.wasmPaths = ortWasmBaseUrl;
-  }
+  ortInitializedPromise = (async () => {
+    ort.env.wasm.wasmPaths = ortWasmBaseUrl;
+    ort.env.wasm.simd = true;
+    ort.env.wasm.proxy = false;
 
-  ortConfigured = true;
+    const sameOriginMjs = ortWasmBaseUrl.startsWith(self.location.origin);
+    if (self.crossOriginIsolated && sameOriginMjs) {
+      ort.env.wasm.numThreads = Math.min(4, Math.max(1, navigator.hardwareConcurrency || 4));
+    } else {
+      ort.env.wasm.numThreads = 1;
+    }
+
+    // In production static deployments, pre-fetch & cache the WASM binary into wasmBinary
+    // while keeping same-origin .mjs glue files in ./ort/
+    if (!import.meta.env.DEV && !ort.env.wasm.wasmBinary) {
+      try {
+        const wasmBuf = await fetchAndCacheArrayBuffer(ORT_CDN_WASM_URL, ORT_WASM_EXPECTED_BYTES);
+        ort.env.wasm.wasmBinary = wasmBuf;
+      } catch {
+        // Fallback to direct URL resolution if custom local server hosts .wasm inside ./ort/
+      }
+    }
+
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+    if (env.backends?.onnx?.wasm) {
+      env.backends.onnx.wasm.wasmPaths = ortWasmBaseUrl;
+      if (ort.env.wasm.wasmBinary) {
+        env.backends.onnx.wasm.wasmBinary = ort.env.wasm.wasmBinary;
+      }
+    }
+  })();
+
+  return ortInitializedPromise;
 }
 
 async function hasWebGpu(): Promise<boolean> {
@@ -97,22 +125,49 @@ async function hasWebGpu(): Promise<boolean> {
   }
 }
 
-async function createOrtSession(
+/**
+ * Verify that an encoder/CTC session produces finite numbers on a tiny 0.1s warm-up tensor.
+ * Quantized INT8 ONNX models (`ConvInteger`/`DynamicQuantizeLinear`) often produce NaNs or
+ * fail on WebGPU drivers — this guarantees we only use WebGPU when numerically valid!
+ */
+async function verifyEncoderSessionFinite(session: ort.InferenceSession): Promise<boolean> {
+  try {
+    const dummyFrames = 12;
+    const dummyFeat = new Float32Array(64 * dummyFrames).fill(-5.0);
+    const inNames = session.inputNames;
+    const out = await session.run({
+      [inNames[0]]: new ort.Tensor('float32', dummyFeat, [1, 64, dummyFrames]),
+      [inNames[1]]: new ort.Tensor('int64', BigInt64Array.from([BigInt(dummyFrames)]), [1]),
+    });
+    const firstTensor = out[session.outputNames[0]];
+    const data = firstTensor.data as Float32Array;
+    return data.length > 0 && !hasNonFiniteValues(data, data.length);
+  } catch {
+    return false;
+  }
+}
+
+async function createVerifiedGigaAmSession(
   buffer: ArrayBuffer,
   preferWebGpu: boolean,
+  isInt8Quantized: boolean,
 ): Promise<{ session: ort.InferenceSession; backend: ExecutionBackend }> {
   const bytes = new Uint8Array(buffer);
-  const canUseGpu = preferWebGpu && (await hasWebGpu());
 
-  if (canUseGpu) {
+  // INT8 dynamically quantized graphs use CPU/WASM integer kernels (MatMulInteger/ConvInteger).
+  // Only attempt WebGPU when non-INT8, or verify finite outputs before trusting WebGPU.
+  if (!isInt8Quantized && preferWebGpu && (await hasWebGpu())) {
     try {
-      const session = await ort.InferenceSession.create(bytes, {
+      const gpuSession = await ort.InferenceSession.create(bytes, {
         executionProviders: ['webgpu', 'wasm'],
         graphOptimizationLevel: 'all',
       });
-      return { session, backend: 'webgpu' };
+      if (await verifyEncoderSessionFinite(gpuSession)) {
+        return { session: gpuSession, backend: 'webgpu' };
+      }
+      await gpuSession.release().catch(() => undefined);
     } catch {
-      // INT8 quantized ops may not be supported on some WebGPU drivers; seamlessly fall back to WASM
+      // Fall back cleanly to WASM SIMD
     }
   }
 
@@ -138,7 +193,7 @@ async function releaseActiveModel(): Promise<void> {
       await activeModel.pipe.dispose?.();
     }
   } catch {
-    // ignore release errors
+    // ignore
   }
   activeModel = null;
 }
@@ -150,7 +205,6 @@ async function ensureSileroVad(signal?: AbortSignal): Promise<ort.InferenceSessi
     SILERO_VAD_MODEL.sizeBytes,
     { signal },
   );
-  // Silero VAD is tiny (~2 MB) and fastest on WASM with minimal dispatch overhead
   sileroSession = await ort.InferenceSession.create(new Uint8Array(buf), {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -158,9 +212,6 @@ async function ensureSileroVad(signal?: AbortSignal): Promise<ort.InferenceSessi
   return sileroSession;
 }
 
-/**
- * Download & persist all assets for a model into browser Cache API with unified progress.
- */
 async function downloadGigaAmFiles(
   model: ModelSpec,
   onProgress: (loaded: number, total: number) => void,
@@ -198,7 +249,6 @@ async function downloadGigaAmFiles(
     results.set(file.key, buf);
   }
 
-  // Also silently cache the tiny 2 MB Silero VAD model alongside GigaAM
   await fetchAndCacheArrayBuffer(SILERO_VAD_MODEL.url, SILERO_VAD_MODEL.sizeBytes, {
     signal,
   }).catch(() => undefined);
@@ -208,18 +258,16 @@ async function downloadGigaAmFiles(
 
 async function loadWhisperPipeline(
   model: ModelSpec,
+  preferWebGpu: boolean,
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<LoadedWhisper> {
   if (!model.hfRepoId) {
     throw new Error(`Missing Hugging Face repo id for ${model.id}`);
   }
 
-  const fileProgress = new Map<string, { loaded: number; total: number }>();
-
-  const pipe = (await pipeline('automatic-speech-recognition', model.hfRepoId, {
-    dtype: 'q8',
-    device: 'wasm',
-    progress_callback: (info: Record<string, unknown>) => {
+  const makeProgressCb = () => {
+    const fileProgress = new Map<string, { loaded: number; total: number }>();
+    return (info: Record<string, unknown>) => {
       if (!onProgress) return;
       const file = typeof info.file === 'string' ? info.file : 'model';
       const loaded = typeof info.loaded === 'number' ? info.loaded : 0;
@@ -234,7 +282,36 @@ async function loadWhisperPipeline(
         }
         onProgress(sumLoaded, Math.max(sumTotal, model.sizeMB * 1024 * 1024));
       }
-    },
+    };
+  };
+
+  // Note: Use consistent q8 weights on WASM for fast, compact, reliable cross-device caching,
+  // or WebGPU with fp32 encoder + q4 decoder when WebGPU is explicitly requested & supported.
+  if (preferWebGpu && (await hasWebGpu())) {
+    try {
+      const gpuPipe = (await pipeline('automatic-speech-recognition', model.hfRepoId, {
+        dtype: {
+          encoder_model: 'fp32',
+          decoder_model_merged: 'q4',
+        },
+        device: 'webgpu',
+        progress_callback: makeProgressCb(),
+      })) as AutomaticSpeechRecognitionPipeline;
+      return {
+        kind: 'whisper',
+        modelId: model.id,
+        pipe: gpuPipe,
+        backend: 'webgpu',
+      };
+    } catch {
+      // Fall back to WASM q8
+    }
+  }
+
+  const pipe = (await pipeline('automatic-speech-recognition', model.hfRepoId, {
+    dtype: 'q8',
+    device: 'wasm',
+    progress_callback: makeProgressCb(),
   })) as AutomaticSpeechRecognitionPipeline;
 
   return {
@@ -258,7 +335,7 @@ async function ensureModelLoaded(
   await releaseActiveModel();
 
   if (model.engine === 'whisper') {
-    const loaded = await loadWhisperPipeline(model, onDownloadProgress);
+    const loaded = await loadWhisperPipeline(model, preferWebGpu, onDownloadProgress);
     activeModel = loaded;
     return loaded;
   }
@@ -274,14 +351,20 @@ async function ensureModelLoaded(
     throw new Error(`Vocabulary file missing for ${model.id}`);
   }
   const vocab = parseGigaAmVocab(new TextDecoder('utf-8').decode(vocabBuf));
+  const isInt8 = (model.files ?? []).some((f) => f.url.includes('.int8.onnx'));
 
   if (model.engine === 'gigaam-ctc') {
     const modelBuf = buffers.get('model');
     if (!modelBuf) throw new Error(`Model file missing for ${model.id}`);
-    const { session, backend } = await createOrtSession(modelBuf, preferWebGpu);
+    const { session, backend } = await createVerifiedGigaAmSession(
+      modelBuf,
+      preferWebGpu,
+      isInt8,
+    );
     activeModel = {
       kind: 'gigaam-ctc',
       modelId: model.id,
+      modelBuffer: modelBuf,
       session,
       vocab,
       backend,
@@ -289,7 +372,6 @@ async function ensureModelLoaded(
     return activeModel;
   }
 
-  // GigaAM RNN-T (encoder + decoder + joint)
   const encBuf = buffers.get('encoder');
   const decBuf = buffers.get('decoder');
   const jointBuf = buffers.get('joint');
@@ -297,8 +379,11 @@ async function ensureModelLoaded(
     throw new Error(`Missing RNN-T model components for ${model.id}`);
   }
 
-  const { session: encoder, backend } = await createOrtSession(encBuf, preferWebGpu);
-  // Decoder & joint are tiny (~1 MB) and run sequentially per frame -> WASM avoids GPU roundtrip overhead
+  const { session: encoder, backend } = await createVerifiedGigaAmSession(
+    encBuf,
+    preferWebGpu,
+    isInt8,
+  );
   const decoder = await ort.InferenceSession.create(new Uint8Array(decBuf), {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -311,6 +396,7 @@ async function ensureModelLoaded(
   activeModel = {
     kind: 'gigaam-rnnt',
     modelId: model.id,
+    encoderBuffer: encBuf,
     encoder,
     decoder,
     joint,
@@ -335,29 +421,39 @@ async function runGigaAmCtcChunk(
   const { features, numFrames, numMels } = computeLogMelSpectrogram(waveform);
   if (numFrames <= 0) return '';
 
-  const inNames = loaded.session.inputNames;
-  const feeds: Record<string, ort.Tensor> = {
-    [inNames[0]]: new ort.Tensor('float32', features, [1, numMels, numFrames]),
-    [inNames[1]]: new ort.Tensor('int64', BigInt64Array.from([BigInt(numFrames)]), [1]),
+  const execute = async (sess: ort.InferenceSession) => {
+    const inNames = sess.inputNames;
+    const outputs = await sess.run({
+      [inNames[0]]: new ort.Tensor('float32', features, [1, numMels, numFrames]),
+      [inNames[1]]: new ort.Tensor('int64', BigInt64Array.from([BigInt(numFrames)]), [1]),
+    });
+    const outNames = sess.outputNames;
+    const logProbsTensor = outputs[outNames[0]];
+    const lenTensor = outNames.length > 1 ? outputs[outNames[1]] : undefined;
+    return { logProbsTensor, lenTensor };
   };
 
-  const outputs = await loaded.session.run(feeds);
-  const outNames = loaded.session.outputNames;
-  const logProbsTensor = outputs[outNames[0]];
-  const lenTensor = outNames.length > 1 ? outputs[outNames[1]] : undefined;
+  let { logProbsTensor, lenTensor } = await execute(loaded.session);
+  let data = logProbsTensor.data as Float32Array;
+
+  // Self-healing fallback if WebGPU ever produced NaN on a long chunk
+  if (hasNonFiniteValues(data) && loaded.backend === 'webgpu') {
+    await loaded.session.release().catch(() => undefined);
+    loaded.session = await ort.InferenceSession.create(new Uint8Array(loaded.modelBuffer), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+    loaded.backend = 'wasm';
+    ({ logProbsTensor, lenTensor } = await execute(loaded.session));
+    data = logProbsTensor.data as Float32Array;
+  }
 
   const dims = logProbsTensor.dims;
   const timeSteps = dims[1];
   const vocabSize = dims[2];
   const validLen = toNumberLength(lenTensor, timeSteps);
 
-  return greedyDecodeCtc(
-    logProbsTensor.data as Float32Array,
-    timeSteps,
-    vocabSize,
-    validLen,
-    loaded.vocab,
-  );
+  return greedyDecodeCtc(data, timeSteps, vocabSize, validLen, loaded.vocab);
 }
 
 async function runGigaAmRnntChunk(
@@ -368,16 +464,36 @@ async function runGigaAmRnntChunk(
   if (numFrames <= 0) return '';
 
   const encIn = loaded.encoder.inputNames;
-  const encOutputs = await loaded.encoder.run({
+  let encOutputs = await loaded.encoder.run({
     [encIn[0]]: new ort.Tensor('float32', features, [1, numMels, numFrames]),
     [encIn[1]]: new ort.Tensor('int64', BigInt64Array.from([BigInt(numFrames)]), [1]),
   });
 
-  const encOutNames = loaded.encoder.outputNames;
-  const encFeatTensor = encOutputs[encOutNames[0]];
-  const encLenTensor = encOutNames.length > 1 ? encOutputs[encOutNames[1]] : undefined;
+  let encOutNames = loaded.encoder.outputNames;
+  let encFeatTensor = encOutputs[encOutNames[0]];
+  let encData = encFeatTensor.data as Float32Array;
 
-  const encData = encFeatTensor.data as Float32Array;
+  if (hasNonFiniteValues(encData) && loaded.backend === 'webgpu') {
+    await loaded.encoder.release().catch(() => undefined);
+    loaded.encoder = await ort.InferenceSession.create(new Uint8Array(loaded.encoderBuffer), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all',
+    });
+    loaded.backend = 'wasm';
+    encOutputs = await loaded.encoder.run({
+      [loaded.encoder.inputNames[0]]: new ort.Tensor('float32', features, [1, numMels, numFrames]),
+      [loaded.encoder.inputNames[1]]: new ort.Tensor(
+        'int64',
+        BigInt64Array.from([BigInt(numFrames)]),
+        [1],
+      ),
+    });
+    encOutNames = loaded.encoder.outputNames;
+    encFeatTensor = encOutputs[encOutNames[0]];
+    encData = encFeatTensor.data as Float32Array;
+  }
+
+  const encLenTensor = encOutNames.length > 1 ? encOutputs[encOutNames[1]] : undefined;
   const [, encDim, encTime] = encFeatTensor.dims;
   const validLen = Math.min(encTime, toNumberLength(encLenTensor, encTime));
 
@@ -401,7 +517,6 @@ async function runGigaAmRnntChunk(
   const frameVec = new Float32Array(encDim);
 
   for (let t = 0; t < validLen; t++) {
-    // Extract [1, encDim, 1] slice for frame t from [1, encDim, encTime]
     for (let d = 0; d < encDim; d++) {
       frameVec[d] = encData[d * encTime + t];
     }
@@ -426,9 +541,9 @@ async function runGigaAmRnntChunk(
       });
 
       const logits = jointOutputs[jointOutNames[0]].data as Float32Array;
-      let bestId = 0;
-      let bestVal = logits[0];
-      for (let v = 1; v < logits.length; v++) {
+      let bestId = blankId;
+      let bestVal = Number.NEGATIVE_INFINITY;
+      for (let v = 0; v < logits.length; v++) {
         if (logits[v] > bestVal) {
           bestVal = logits[v];
           bestId = v;
@@ -469,7 +584,7 @@ async function runWhisperChunk(
 }
 
 async function handlePreload(modelId: string, ortWasmBaseUrl: string): Promise<void> {
-  configureOrt(ortWasmBaseUrl);
+  await ensureOrtConfigured(ortWasmBaseUrl);
 
   preloadAbortController?.abort();
   const controller = new AbortController();
@@ -478,8 +593,7 @@ async function handlePreload(modelId: string, ortWasmBaseUrl: string): Promise<v
   const model = getModelById(modelId);
   try {
     if (model.engine === 'whisper') {
-      // Download Whisper into Transformers.js browser cache by initializing pipeline once
-      const loaded = await loadWhisperPipeline(model, (loadedBytes, totalBytes) => {
+      const loaded = await loadWhisperPipeline(model, false, (loadedBytes, totalBytes) => {
         post({
           type: 'preload_progress',
           modelId,
@@ -504,7 +618,6 @@ async function handlePreload(modelId: string, ortWasmBaseUrl: string): Promise<v
         },
         controller.signal,
       );
-      // Warm-check vocab is readable
       if (model.files) {
         const vocabSpec = model.files.find((f) => f.key === 'vocab');
         if (vocabSpec) {
@@ -537,10 +650,21 @@ async function handlePreload(modelId: string, ortWasmBaseUrl: string): Promise<v
   }
 }
 
-async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe' }>): Promise<void> {
-  const { jobId, modelId, pcm, durationSec, vadMode, whisperLanguage, preferWebGpu, ortWasmBaseUrl } =
-    req;
-  configureOrt(ortWasmBaseUrl);
+async function handleTranscribe(
+  req: Extract<WorkerRequest, { type: 'transcribe' }>,
+): Promise<void> {
+  const {
+    jobId,
+    modelId,
+    pcm,
+    durationSec,
+    vadMode,
+    whisperLanguage,
+    preferWebGpu,
+    ortWasmBaseUrl,
+  } = req;
+
+  await ensureOrtConfigured(ortWasmBaseUrl);
 
   const startedAt = performance.now();
   const model = getModelById(modelId);
@@ -560,11 +684,12 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
       audioDurationSec: durationSec,
     });
 
-    let chunks: SpeechChunk[];
+    let chunks: SpeechChunk[] = [];
     if (vadMode === 'silero') {
       try {
         const vadSess = await ensureSileroVad();
-        chunks = await runSileroVadOnnx(ort, vadSess, pcm, {
+        chunks = await runSileroVadOnnx(ort as unknown as typeof import('onnxruntime-web'), vadSess, pcm, {
+          threshold: 0.4,
           maxChunkSec: model.engine === 'whisper' ? 28.0 : 22.0,
           onProgress: (frac) =>
             post({
@@ -580,7 +705,6 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
         if (vadErr instanceof DOMException && vadErr.name === 'AbortError') {
           throw vadErr;
         }
-        // Fallback to fixed low-energy chunks if Silero VAD fails to load offline
         chunks = createFixedChunks(durationSec, pcm, 20.0);
       }
     } else {
@@ -592,6 +716,12 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
         progress: 1,
         audioDurationSec: durationSec,
       });
+    }
+
+    // Safety net: if VAD found 0 chunks on non-empty audio (e.g. whispered/noisy mic clip),
+    // still run ASR over fixed chunks rather than returning an empty transcript!
+    if (chunks.length === 0 && durationSec >= 0.15 && pcm.length >= Math.floor(0.15 * SAMPLE_RATE)) {
+      chunks = createFixedChunks(durationSec, pcm, 20.0);
     }
 
     if (isCancelled()) {
@@ -631,7 +761,7 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
         backend: backendUsed,
       });
 
-      // 3. Transcribe speech chunks sequentially with live streaming
+      // 3. Transcribe speech chunks sequentially
       const totalChunks = chunks.length;
       const totalSpeechSec = chunks.reduce((acc, c) => acc + (c.end - c.start), 0);
       let processedSpeechSec = 0;
@@ -649,7 +779,7 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
         const slice = pcm.subarray(startSample, endSample);
 
         let text = '';
-        if (slice.length >= Math.floor(0.08 * SAMPLE_RATE)) {
+        if (slice.length >= Math.floor(0.05 * SAMPLE_RATE)) {
           if (loaded.kind === 'gigaam-ctc') {
             text = await runGigaAmCtcChunk(loaded, slice);
           } else if (loaded.kind === 'gigaam-rnnt') {
@@ -657,6 +787,7 @@ async function handleTranscribe(req: Extract<WorkerRequest, { type: 'transcribe'
           } else {
             text = await runWhisperChunk(loaded, slice, whisperLanguage);
           }
+          backendUsed = loaded.backend;
         }
 
         if (text) {

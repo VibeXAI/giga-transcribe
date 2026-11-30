@@ -2,68 +2,63 @@ import type { Language } from '../lib/types';
 
 export interface Translations {
   appName: string;
-  appSubtitle: string;
-  privacyBadge: string;
-  offlineReady: string;
-  installApp: string;
-  backendWebGpu: string;
-  backendWasm: string;
-
-  // Hero / Intro
   heroTitle: string;
-  heroDescription: string;
+  heroSubtitle: string;
 
-  // Model selector
-  modelsTitle: string;
-  modelsSubtitle: string;
-  modelCached: string;
-  modelDownloading: string;
-  modelNotDownloaded: string;
-  modelError: string;
-  modelDownloadNow: string;
-  modelCancelDownload: string;
-  modelRetryDownload: string;
-  modelDeleteCache: string;
-  modelSelected: string;
-  modelSelect: string;
-  modelPros: string;
-  modelCons: string;
-  modelSize: string;
-  modelSpeed: string;
-  modelQuality: string;
-  modelLanguages: string;
-  modelPunctuation: string;
-  yes: string;
-  no: string;
-  mobileGreat: string;
-  mobileModerate: string;
-  mobileDesktop: string;
-  autoPreloadNotice: string;
-  storageUsed: string;
+  // Header actions
+  historyButton: string;
+  installApp: string;
+  themeLight: string;
+  themeDark: string;
+  githubLabel: string;
 
-  // Upload & Settings
-  inputTitle: string;
+  // Dropzone & Main Controls
   dropzoneTitle: string;
-  dropzoneSubtitle: string;
-  dropzoneFormats: string;
+  dropzoneHint: string;
   pickFile: string;
+  changeFile: string;
   recordMic: string;
   stopMic: string;
-  recording: string;
-  fileReady: string;
-  changeFile: string;
   startTranscribe: string;
   cancelTranscribe: string;
-  settingsTitle: string;
-  vadLabel: string;
-  vadSilero: string;
-  vadFixed: string;
+
+  // Compact settings bar
+  activeModelLabel: string;
+  changeModelButton: string;
+  modelReadyBadge: string;
+  modelDownloadingBadge: string;
+  webGpuLabel: string;
+  webGpuHelpTitle: string;
+  webGpuHelpText: string;
   whisperLangLabel: string;
   whisperLangAuto: string;
-  webGpuToggle: string;
-  webGpuHint: string;
 
-  // Progress stages
+  // Model comparison modal
+  modelModalTitle: string;
+  modelModalDescription: string;
+  colModel: string;
+  colSize: string;
+  colPunctuation: string;
+  colSpeed: string;
+  colQuality: string;
+  colLanguages: string;
+  colDevice: string;
+  colAction: string;
+  yes: string;
+  no: string;
+  devicePhonePc: string;
+  deviceModernPhonePc: string;
+  devicePc: string;
+  prosTitle: string;
+  consTitle: string;
+  selectModelBtn: string;
+  selectedModelBtn: string;
+  downloadModelBtn: string;
+  cancelDownloadBtn: string;
+  deleteCacheTitle: string;
+  cachedStatus: string;
+
+  // Progress & Live Stats
   stageExtract: string;
   stageVad: string;
   stageLoadModel: string;
@@ -71,212 +66,258 @@ export interface Translations {
   stageDone: string;
   stageCancelled: string;
   stageError: string;
-  speedLabel: string;
-  etaLabel: string;
-  segmentsCount: string;
+  statWords: string;
+  statSentences: string;
+  statSegments: string;
+  statDuration: string;
+  statSpeed: string;
+  statEta: string;
 
-  // Transcript view
-  transcriptTitle: string;
-  transcriptEmpty: string;
-  searchPlaceholder: string;
+  // Result Preview & Downloads
+  resultTitle: string;
+  resultEmptySpeech: string;
+  partialBadge: string;
+  previewLabel: string;
+  showFullText: string;
+  hideFullText: string;
   copyText: string;
   copied: string;
-  exportLabel: string;
-  viewTimestamps: string;
-  viewPlain: string;
-  partialNotice: string;
-  clearResult: string;
+  downloadTxt: string;
+  downloadSrt: string;
+  downloadVtt: string;
+  downloadTxtTs: string;
+  downloadMd: string;
+  downloadJson: string;
+  moreFormats: string;
+  subtitlesHint: string;
 
-  // Footer
-  footerNote: string;
-  githubLink: string;
+  // History Sheet
+  historyTitle: string;
+  historySubtitle: string;
+  historyEmpty: string;
+  historyOpen: string;
+  historyDelete: string;
+  historyClearAll: string;
+  wordsShort: string;
+  sentencesShort: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
-  en: {
-    appName: 'GigaTranscribe Web',
-    appSubtitle: 'Local AI Audio & Video Transcription',
-    privacyBadge: '100% Local · Zero Backend',
-    offlineReady: 'Offline Ready',
-    installApp: 'Install App',
-    backendWebGpu: 'WebGPU Ready',
-    backendWasm: 'WASM CPU',
-
-    heroTitle: 'Transcribe audio & video right in your browser',
-    heroDescription:
-      'Models download once into your browser cache and run completely offline on your device. Large videos are read locally without uploading a single byte to any server.',
-
-    modelsTitle: 'Choose AI Model',
-    modelsSubtitle:
-      'Compare accuracy, speed, size, and device compatibility. The default GigaAM v3 model starts preloading automatically.',
-    modelCached: 'Cached locally',
-    modelDownloading: 'Downloading…',
-    modelNotDownloaded: 'Not downloaded',
-    modelError: 'Download error',
-    modelDownloadNow: 'Download model',
-    modelCancelDownload: 'Pause / Cancel',
-    modelRetryDownload: 'Retry download',
-    modelDeleteCache: 'Remove from cache',
-    modelSelected: 'Active model',
-    modelSelect: 'Select',
-    modelPros: 'Pros',
-    modelCons: 'Cons',
-    modelSize: 'Size',
-    modelSpeed: 'Speed',
-    modelQuality: 'Quality',
-    modelLanguages: 'Languages',
-    modelPunctuation: 'Punctuation',
-    yes: 'Yes',
-    no: 'No',
-    mobileGreat: 'Phone & PC',
-    mobileModerate: 'PC / Modern Phone',
-    mobileDesktop: 'PC Recommended',
-    autoPreloadNotice:
-      'Auto-downloading default model so you can transcribe immediately (and offline next time).',
-    storageUsed: 'Local cache',
-
-    inputTitle: 'Audio or Video Source',
-    dropzoneTitle: 'Drop a video or audio file here',
-    dropzoneSubtitle: 'Files stay 100% on your device — never uploaded anywhere',
-    dropzoneFormats: 'MP4, MKV, MOV, WebM, MP3, WAV, M4A, OGG, FLAC',
-    pickFile: 'Choose File',
-    recordMic: 'Record Microphone',
-    stopMic: 'Stop Recording',
-    recording: 'Recording…',
-    fileReady: 'Ready to transcribe',
-    changeFile: 'Change file',
-    startTranscribe: 'Start Transcription',
-    cancelTranscribe: 'Cancel',
-    settingsTitle: 'Options',
-    vadLabel: 'Speech Segmentation (VAD)',
-    vadSilero: 'Silero VAD (smart pauses)',
-    vadFixed: 'Fixed 20s chunks',
-    whisperLangLabel: 'Audio Language (Whisper)',
-    whisperLangAuto: 'Auto-detect',
-    webGpuToggle: 'Prefer WebGPU acceleration',
-    webGpuHint: 'Automatically falls back to WASM CPU if unsupported',
-
-    stageExtract: 'Extracting 16 kHz mono audio locally…',
-    stageVad: 'Detecting speech segments…',
-    stageLoadModel: 'Loading AI model into runtime…',
-    stageTranscribe: 'Transcribing speech segments…',
-    stageDone: 'Transcription complete',
-    stageCancelled: 'Cancelled (partial result preserved)',
-    stageError: 'Transcription failed',
-    speedLabel: 'Speed',
-    etaLabel: 'ETA',
-    segmentsCount: 'Segments',
-
-    transcriptTitle: 'Transcript',
-    transcriptEmpty: 'Your live transcript will stream here as soon as transcription starts.',
-    searchPlaceholder: 'Search transcript…',
-    copyText: 'Copy text',
-    copied: 'Copied!',
-    exportLabel: 'Export',
-    viewTimestamps: 'Timestamps',
-    viewPlain: 'Clean Text',
-    partialNotice: 'Partial transcript — cancelled before completion.',
-    clearResult: 'Clear',
-
-    footerNote:
-      'Runs 100% client-side with ONNX Runtime Web, Transformers.js, Mediabunny, and Silero VAD.',
-    githubLink: 'Open Source (MIT)',
-  },
   ru: {
-    appName: 'GigaTranscribe Web',
-    appSubtitle: 'Локальная транскрибация аудио и видео',
-    privacyBadge: '100% локально · Без бэкенда',
-    offlineReady: 'Готово к офлайну',
-    installApp: 'Установить PWA',
-    backendWebGpu: 'WebGPU доступен',
-    backendWasm: 'WASM CPU',
+    appName: 'GigaTranscribe',
+    heroTitle: 'Перевод видео и аудио в текст и субтитры',
+    heroSubtitle:
+      'Загрузите запись встречи, лекцию, голосовое сообщение или видеоролик — получите готовый текст и таймкоды для субтитров.',
 
-    heroTitle: 'Переводите аудио и видео в текст прямо в браузере',
-    heroDescription:
-      'Модель скачивается один раз в локальный кэш браузера и дальше работает офлайн. Большие видеофайлы читаются прямо с диска — на сервер ничего не загружается.',
+    historyButton: 'История',
+    installApp: 'Установить',
+    themeLight: 'Светлая тема',
+    themeDark: 'Тёмная тема',
+    githubLabel: 'GitHub',
 
-    modelsTitle: 'Выбор модели распознавания',
-    modelsSubtitle:
-      'Сравните плюсы, минусы, размер и требования к устройству. Модель GigaAM v3 по умолчанию начинает загружаться сразу.',
-    modelCached: 'Сохранена локально',
-    modelDownloading: 'Загрузка…',
-    modelNotDownloaded: 'Не загружена',
-    modelError: 'Ошибка загрузки',
-    modelDownloadNow: 'Скачать модель',
-    modelCancelDownload: 'Отменить загрузку',
-    modelRetryDownload: 'Повторить загрузку',
-    modelDeleteCache: 'Удалить из кэша',
-    modelSelected: 'Выбрана',
-    modelSelect: 'Выбрать',
-    modelPros: 'Плюсы',
-    modelCons: 'Минусы',
-    modelSize: 'Размер',
-    modelSpeed: 'Скорость',
-    modelQuality: 'Качество',
-    modelLanguages: 'Языки',
-    modelPunctuation: 'Пунктуация',
+    dropzoneTitle: 'Перетащите видео или аудиофайл сюда',
+    dropzoneHint: 'MP4, MKV, MOV, WebM, MP3, WAV, M4A, OGG, FLAC или запись с микрофона',
+    pickFile: 'Выбрать файл',
+    changeFile: 'Заменить файл',
+    recordMic: 'Записать голос',
+    stopMic: 'Остановить',
+    startTranscribe: 'Начать транскрибацию',
+    cancelTranscribe: 'Остановить',
+
+    activeModelLabel: 'Модель',
+    changeModelButton: 'Изменить',
+    modelReadyBadge: 'Готова',
+    modelDownloadingBadge: 'Загрузка',
+    webGpuLabel: 'Ускорение WebGPU',
+    webGpuHelpTitle: 'Что даёт ускорение WebGPU?',
+    webGpuHelpText:
+      'Позволяет задействовать видеокарту вашего устройства для более быстрой обработки длинных записей. Если браузер или видеокарта не поддерживают этот режим, приложение автоматически использует процессор.',
+    whisperLangLabel: 'Язык речи',
+    whisperLangAuto: 'Автоопределение',
+
+    modelModalTitle: 'Выбор модели распознавания',
+    modelModalDescription:
+      'Выберите подходящую модель под язык записи и ваше устройство. Наведите или нажмите на значок вопроса, чтобы посмотреть плюсы и минусы.',
+    colModel: 'Модель',
+    colSize: 'Размер',
+    colPunctuation: 'Пунктуация',
+    colSpeed: 'Скорость',
+    colQuality: 'Качество',
+    colLanguages: 'Языки',
+    colDevice: 'Устройство',
+    colAction: 'Выбор',
     yes: 'Да',
     no: 'Нет',
-    mobileGreat: 'Телефон и ПК',
-    mobileModerate: 'ПК / новый смартфон',
-    mobileDesktop: 'Рекомендуется ПК',
-    autoPreloadNotice:
-      'Модель по умолчанию загружается автоматически, чтобы в следующий раз работать сразу и без интернета.',
-    storageUsed: 'Локальный кэш',
+    devicePhonePc: 'ПК и смартфон',
+    deviceModernPhonePc: 'ПК / новый смартфон',
+    devicePc: 'ПК',
+    prosTitle: 'Плюсы',
+    consTitle: 'Минусы',
+    selectModelBtn: 'Выбрать',
+    selectedModelBtn: 'Выбрана',
+    downloadModelBtn: 'Скачать',
+    cancelDownloadBtn: 'Отмена',
+    deleteCacheTitle: 'Удалить загруженную модель из памяти браузера',
+    cachedStatus: 'Скачана',
 
-    inputTitle: 'Видео или аудиофайл',
-    dropzoneTitle: 'Перетащите видео или аудио сюда',
-    dropzoneSubtitle: 'Файл остаётся на вашем устройстве и никуда не отправляется',
-    dropzoneFormats: 'MP4, MKV, MOV, WebM, MP3, WAV, M4A, OGG, FLAC',
-    pickFile: 'Выбрать файл',
-    recordMic: 'Запись с микрофона',
-    stopMic: 'Остановить запись',
-    recording: 'Идёт запись…',
-    fileReady: 'Файл готов к обработке',
-    changeFile: 'Другой файл',
-    startTranscribe: 'Начать транскрибацию',
-    cancelTranscribe: 'Отменить',
-    settingsTitle: 'Настройки',
-    vadLabel: 'Сегментация речи (VAD)',
-    vadSilero: 'Silero VAD (умный поиск речи)',
-    vadFixed: 'Фиксированные фрагменты по 20 с',
-    whisperLangLabel: 'Язык аудио (для Whisper)',
-    whisperLangAuto: 'Автоопределение',
-    webGpuToggle: 'Использовать ускорение WebGPU',
-    webGpuHint: 'При отсутствии поддержки автоматически переключится на WASM CPU',
-
-    stageExtract: 'Локальное извлечение аудио (16 кГц моно)…',
-    stageVad: 'Поиск фрагментов речи…',
-    stageLoadModel: 'Инициализация модели в памяти…',
+    stageExtract: 'Подготовка аудиодорожки…',
+    stageVad: 'Поиск участков с речью…',
+    stageLoadModel: 'Подготовка модели распознавания…',
     stageTranscribe: 'Распознавание речи…',
     stageDone: 'Готово',
-    stageCancelled: 'Отменено (частичный результат сохранён)',
-    stageError: 'Ошибка обработки',
-    speedLabel: 'Скорость',
-    etaLabel: 'Осталось',
-    segmentsCount: 'Сегментов',
+    stageCancelled: 'Остановлено (результат сохранён)',
+    stageError: 'Не удалось обработать файл',
+    statWords: 'Слов',
+    statSentences: 'Предложений',
+    statSegments: 'Таймкодов',
+    statDuration: 'Длительность',
+    statSpeed: 'Скорость',
+    statEta: 'Осталось',
 
-    transcriptTitle: 'Результат',
-    transcriptEmpty: 'Текст начнёт появляться здесь в реальном времени сразу после старта.',
-    searchPlaceholder: 'Поиск по тексту…',
-    copyText: 'Копировать',
-    copied: 'Скопировано!',
-    exportLabel: 'Экспорт',
-    viewTimestamps: 'С таймкодами',
-    viewPlain: 'Чистый текст',
-    partialNotice: 'Частичный результат — обработка была остановлена до завершения.',
-    clearResult: 'Очистить',
+    resultTitle: 'Результат распознавания',
+    resultEmptySpeech:
+      'В записи не удалось распознать разборчивую речь. Проверьте громкость звука или попробуйте другую модель.',
+    partialBadge: 'Частичный результат',
+    previewLabel: 'Фрагмент текста',
+    showFullText: 'Показать весь текст',
+    hideFullText: 'Свернуть',
+    copyText: 'Скопировать текст',
+    copied: 'Скопировано',
+    downloadTxt: 'Скачать TXT',
+    downloadSrt: 'Субтитры SRT',
+    downloadVtt: 'Субтитры VTT',
+    downloadTxtTs: 'TXT с таймкодами',
+    downloadMd: 'Markdown (.md)',
+    downloadJson: 'JSON (.json)',
+    moreFormats: 'Ещё форматы',
+    subtitlesHint: 'TXT — чистый текст; SRT и VTT — готовые субтитры с таймкодами для видео и плееров.',
 
-    footerNote:
-      'Работает на 100% в браузере: ONNX Runtime Web, Transformers.js, Mediabunny и Silero VAD.',
-    githubLink: 'Открытый код (MIT)',
+    historyTitle: 'История транскрибаций',
+    historySubtitle: 'Последние результаты сохраняются в вашем браузере (до 20 записей).',
+    historyEmpty: 'Здесь появятся ваши завершённые транскрибации.',
+    historyOpen: 'Открыть',
+    historyDelete: 'Удалить',
+    historyClearAll: 'Очистить историю',
+    wordsShort: 'сл.',
+    sentencesShort: 'предл.',
+  },
+  en: {
+    appName: 'GigaTranscribe',
+    heroTitle: 'Turn video & audio into text and subtitles',
+    heroSubtitle:
+      'Drop a meeting recording, lecture, voice note, or video clip to get clean text and ready-to-use subtitle timestamps.',
+
+    historyButton: 'History',
+    installApp: 'Install',
+    themeLight: 'Light mode',
+    themeDark: 'Dark mode',
+    githubLabel: 'GitHub',
+
+    dropzoneTitle: 'Drop a video or audio file here',
+    dropzoneHint: 'MP4, MKV, MOV, WebM, MP3, WAV, M4A, OGG, FLAC, or record from microphone',
+    pickFile: 'Choose file',
+    changeFile: 'Change file',
+    recordMic: 'Record voice',
+    stopMic: 'Stop',
+    startTranscribe: 'Start transcription',
+    cancelTranscribe: 'Stop',
+
+    activeModelLabel: 'Model',
+    changeModelButton: 'Change',
+    modelReadyBadge: 'Ready',
+    modelDownloadingBadge: 'Downloading',
+    webGpuLabel: 'WebGPU acceleration',
+    webGpuHelpTitle: 'What does WebGPU acceleration do?',
+    webGpuHelpText:
+      'Uses your graphics card to speed up transcription on long recordings. If your browser or device does not support it, the app automatically switches to your processor.',
+    whisperLangLabel: 'Speech language',
+    whisperLangAuto: 'Auto-detect',
+
+    modelModalTitle: 'Choose Recognition Model',
+    modelModalDescription:
+      'Pick the model that matches your audio language and device. Click or hover the question icon to view pros and cons.',
+    colModel: 'Model',
+    colSize: 'Size',
+    colPunctuation: 'Punctuation',
+    colSpeed: 'Speed',
+    colQuality: 'Quality',
+    colLanguages: 'Languages',
+    colDevice: 'Recommended',
+    colAction: 'Select',
+    yes: 'Yes',
+    no: 'No',
+    devicePhonePc: 'PC & Phone',
+    deviceModernPhonePc: 'PC / Modern Phone',
+    devicePc: 'PC',
+    prosTitle: 'Pros',
+    consTitle: 'Cons',
+    selectModelBtn: 'Select',
+    selectedModelBtn: 'Active',
+    downloadModelBtn: 'Download',
+    cancelDownloadBtn: 'Cancel',
+    deleteCacheTitle: 'Remove downloaded model from browser storage',
+    cachedStatus: 'Ready',
+
+    stageExtract: 'Preparing audio track…',
+    stageVad: 'Finding speech segments…',
+    stageLoadModel: 'Preparing recognition model…',
+    stageTranscribe: 'Transcribing speech…',
+    stageDone: 'Completed',
+    stageCancelled: 'Stopped (partial result saved)',
+    stageError: 'Could not process file',
+    statWords: 'Words',
+    statSentences: 'Sentences',
+    statSegments: 'Timestamps',
+    statDuration: 'Duration',
+    statSpeed: 'Speed',
+    statEta: 'Remaining',
+
+    resultTitle: 'Transcription Result',
+    resultEmptySpeech:
+      'No intelligible speech was detected in this recording. Check the audio volume or try another model.',
+    partialBadge: 'Partial result',
+    previewLabel: 'Text preview',
+    showFullText: 'View full text',
+    hideFullText: 'Collapse',
+    copyText: 'Copy text',
+    copied: 'Copied',
+    downloadTxt: 'Download TXT',
+    downloadSrt: 'SRT Subtitles',
+    downloadVtt: 'VTT Subtitles',
+    downloadTxtTs: 'TXT with timestamps',
+    downloadMd: 'Markdown (.md)',
+    downloadJson: 'JSON (.json)',
+    moreFormats: 'More formats',
+    subtitlesHint: 'TXT is clean readable text; SRT and VTT are timed subtitle files for video editors and players.',
+
+    historyTitle: 'Transcription History',
+    historySubtitle: 'Recent transcriptions are saved in your browser (up to 20 items).',
+    historyEmpty: 'Your finished transcriptions will appear here.',
+    historyOpen: 'Open',
+    historyDelete: 'Delete',
+    historyClearAll: 'Clear history',
+    wordsShort: 'words',
+    sentencesShort: 'sent.',
   },
 };
 
+/**
+ * Automatically selects Russian when the user's browser prefers Russian (`ru`, `ru-RU`, etc.),
+ * falling back to English otherwise. Manual choice in localStorage always wins.
+ */
 export function detectInitialLanguage(): Language {
   try {
     const saved = localStorage.getItem('giga_transcribe_lang');
-    if (saved === 'en' || saved === 'ru') return saved;
+    if (saved === 'ru' || saved === 'en') return saved;
+
+    if (typeof navigator !== 'undefined') {
+      const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
+      for (const l of langs) {
+        if (l && l.toLowerCase().startsWith('ru')) {
+          return 'ru';
+        }
+      }
+    }
   } catch {
     // ignore storage errors
   }

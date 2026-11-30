@@ -1,46 +1,57 @@
-import { Info } from 'lucide-react';
+import { History } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileDropzone } from './components/FileDropzone';
-import { Header } from './components/Header';
-import { ModelSelector } from './components/ModelSelector';
-import { ProgressPanel } from './components/ProgressPanel';
-import { TranscriptView } from './components/TranscriptView';
-import { detectInitialLanguage, TRANSLATIONS } from './i18n/translations';
-import { extractAudio16kMono } from './lib/audio';
+import { FileDropzone } from '@/components/FileDropzone';
+import { GithubIcon } from '@/components/GithubIcon';
+import { Header } from '@/components/Header';
+import { HistorySheet } from '@/components/HistorySheet';
+import { ModelPickerModal } from '@/components/ModelPickerModal';
+import { ProgressPanel } from '@/components/ProgressPanel';
+import { ResultCard } from '@/components/ResultCard';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { detectInitialLanguage, TRANSLATIONS } from '@/i18n/translations';
+import { extractAudio16kMono } from '@/lib/audio';
 import {
   evictModelFromCache,
   getAllCachedModelIds,
-  getStorageEstimate,
   requestPersistentStorage,
-} from './lib/cache';
+} from '@/lib/cache';
+import { formatHms } from '@/lib/exporters';
+import {
+  clearHistory,
+  deleteHistoryEntry,
+  loadHistory,
+  saveHistoryEntry,
+  type HistoryEntry,
+} from '@/lib/history';
+import { applyTheme, detectInitialTheme, type ThemeMode } from '@/lib/theme';
 import type {
   Language,
   ModelCacheState,
   PipelineProgress,
   TranscriptSegment,
   TranscriptionResult,
-  VadMode,
   WorkerRequest,
   WorkerResponse,
-} from './lib/types';
-import { DEFAULT_MODEL_ID, getModelById, MODEL_CATALOG } from './models/catalog';
+} from '@/lib/types';
+import { DEFAULT_MODEL_ID, getModelById, MODEL_CATALOG } from '@/models/catalog';
+
+const GITHUB_REPO_URL = 'https://github.com/VibeXAI/giga-transcribe';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const DEFAULT_CDN_ORT_WASM = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-
+/**
+ * Resolves `./ort/` relative to current page so same-origin `.mjs` worker glue works
+ * on both root domains (`/`) and GitHub Pages subpaths (`/<repo>/`).
+ */
 function getOrtWasmBaseUrl(): string {
   const custom = import.meta.env.VITE_ORT_WASM_URL as string | undefined;
   if (custom) {
     return custom.endsWith('/') ? custom : `${custom}/`;
   }
-  if (import.meta.env.DEV) {
-    return new URL('./ort/', window.location.href).href;
-  }
-  return DEFAULT_CDN_ORT_WASM;
+  return new URL('./ort/', window.location.href).href;
 }
 
 function buildInitialCacheStates(): Record<string, ModelCacheState> {
@@ -58,29 +69,28 @@ function buildInitialCacheStates(): Record<string, ModelCacheState> {
 
 export function App() {
   const [lang, setLang] = useState<Language>(detectInitialLanguage);
+  const [theme, setTheme] = useState<ThemeMode>(detectInitialTheme);
   const t = TRANSLATIONS[lang];
 
   const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_MODEL_ID);
   const [cacheStates, setCacheStates] =
     useState<Record<string, ModelCacheState>>(buildInitialCacheStates);
-  const [storageUsageBytes, setStorageUsageBytes] = useState<number | null>(null);
-  const [webGpuAvailable, setWebGpuAvailable] = useState(false);
   const [preferWebGpu, setPreferWebGpu] = useState(true);
-  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [whisperLanguage, setWhisperLanguage] = useState<string>('auto');
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [vadMode, setVadMode] = useState<VadMode>('silero');
-  const [whisperLanguage, setWhisperLanguage] = useState<string>('auto');
+  const [modelModalOpen, setModelModalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<HistoryEntry[]>([]);
 
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [progress, setProgress] = useState<PipelineProgress>({
     stage: 'idle',
     progress: 0,
     message: '',
   });
-  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [liveSegments, setLiveSegments] = useState<TranscriptSegment[]>([]);
   const [result, setResult] = useState<TranscriptionResult | null>(null);
-  const [isCancelled, setIsCancelled] = useState(false);
 
   const workerRef = useRef<Worker | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
@@ -94,15 +104,31 @@ export function App() {
   } | null>(null);
 
   const activeModel = useMemo(() => getModelById(selectedModelId), [selectedModelId]);
+  const activeModelCache = cacheStates[selectedModelId] ?? {
+    status: 'idle',
+    progress: 0,
+    downloadedBytes: 0,
+    totalBytes: activeModel.sizeMB * 1024 * 1024,
+  };
+
   const isRunning =
     progress.stage === 'extract' ||
     progress.stage === 'vad' ||
     progress.stage === 'load_model' ||
     progress.stage === 'transcribe';
 
-  const refreshStorageEstimate = useCallback(async () => {
-    const est = await getStorageEstimate();
-    if (est) setStorageUsageBytes(est.usage);
+  // Sync theme class & document language
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  // Load saved history on mount
+  useEffect(() => {
+    void loadHistory().then(setHistoryItems);
   }, []);
 
   const handleLangChange = (nextLang: Language) => {
@@ -112,6 +138,10 @@ export function App() {
     } catch {
       // ignore
     }
+  };
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   const triggerPreload = useCallback((modelId: string) => {
@@ -135,7 +165,7 @@ export function App() {
     worker.postMessage(req);
   }, []);
 
-  // Initialize Web Worker, detect WebGPU, check local model cache, and auto-preload default model
+  // Initialize Worker, check cached models, and preload default model
   useEffect(() => {
     const worker = new Worker(new URL('./workers/transcribe.worker.ts', import.meta.url), {
       type: 'module',
@@ -166,7 +196,6 @@ export function App() {
             totalBytes: spec.sizeMB * 1024 * 1024,
           },
         }));
-        void refreshStorageEstimate();
       } else if (msg.type === 'preload_error') {
         const spec = getModelById(msg.modelId);
         setCacheStates((prev) => ({
@@ -195,12 +224,12 @@ export function App() {
         });
       } else if (msg.type === 'segment') {
         if (msg.jobId !== activeJobIdRef.current) return;
-        setSegments((prev) => [...prev, msg.segment]);
+        setLiveSegments((prev) => [...prev, msg.segment]);
       } else if (msg.type === 'done') {
         if (msg.jobId !== activeJobIdRef.current) return;
         const meta = activeJobMetaRef.current;
         if (meta) {
-          setResult({
+          const finalResult: TranscriptionResult = {
             fileName: meta.fileName,
             fileSizeBytes: meta.fileSizeBytes,
             durationSec: meta.durationSec,
@@ -210,7 +239,8 @@ export function App() {
             elapsedSec: msg.elapsedSec,
             cancelled: msg.cancelled,
             segments: msg.segments,
-          });
+          };
+          setResult(finalResult);
           setCacheStates((prev) => ({
             ...prev,
             [meta.modelId]: {
@@ -220,9 +250,11 @@ export function App() {
               totalBytes: getModelById(meta.modelId).sizeMB * 1024 * 1024,
             },
           }));
+          if (msg.segments.length > 0) {
+            void saveHistoryEntry(finalResult).then(setHistoryItems);
+          }
         }
-        setSegments(msg.segments);
-        setIsCancelled(msg.cancelled);
+        setLiveSegments(msg.segments);
         setProgress({
           stage: msg.cancelled ? 'cancelled' : 'done',
           progress: 1,
@@ -230,7 +262,6 @@ export function App() {
           backend: msg.backend,
         });
         activeJobIdRef.current = null;
-        void refreshStorageEstimate();
       } else if (msg.type === 'error') {
         if (msg.jobId !== activeJobIdRef.current) return;
         setProgress({
@@ -242,23 +273,6 @@ export function App() {
       }
     };
 
-    // Detect WebGPU support
-    const checkGpu = async () => {
-      try {
-        const nav = navigator as Navigator & {
-          gpu?: { requestAdapter: () => Promise<unknown | null> };
-        };
-        if (nav.gpu) {
-          const adapter = await nav.gpu.requestAdapter();
-          setWebGpuAvailable(Boolean(adapter));
-        }
-      } catch {
-        setWebGpuAvailable(false);
-      }
-    };
-    void checkGpu();
-
-    // Request persistent storage, inspect cached models, and immediately preload default model
     const bootstrapCache = async () => {
       await requestPersistentStorage();
       const cachedIds = await getAllCachedModelIds();
@@ -277,9 +291,6 @@ export function App() {
         return next;
       });
 
-      await refreshStorageEstimate();
-
-      // Auto-preload default model on first visit if online and not yet cached
       if (!cachedIds.has(DEFAULT_MODEL_ID) && navigator.onLine) {
         triggerPreload(DEFAULT_MODEL_ID);
       }
@@ -290,25 +301,16 @@ export function App() {
       worker.terminate();
       workerRef.current = null;
     };
-  }, [refreshStorageEstimate, triggerPreload]);
+  }, [triggerPreload]);
 
-  // Network & PWA install prompt listeners
+  // PWA install prompt listener
   useEffect(() => {
-    const onOnline = () => setIsOffline(false);
-    const onOffline = () => setIsOffline(true);
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
-
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-    };
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
 
   const handleInstallPwa = async () => {
@@ -335,20 +337,17 @@ export function App() {
         totalBytes: model.sizeMB * 1024 * 1024,
       },
     }));
-    await refreshStorageEstimate();
   };
 
   const handleStart = async () => {
     if (!selectedFile || !workerRef.current || isRunning) return;
 
-    // Cancel any ongoing background preload of another model so bandwidth/memory stays focused
     workerRef.current.postMessage({ type: 'cancel_preload' } satisfies WorkerRequest);
 
     const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     activeJobIdRef.current = jobId;
-    setSegments([]);
+    setLiveSegments([]);
     setResult(null);
-    setIsCancelled(false);
 
     const extractController = new AbortController();
     extractAbortRef.current = extractController;
@@ -389,17 +388,15 @@ export function App() {
         modelId: activeModel.id,
         pcm: extracted.pcm,
         durationSec: extracted.durationSec,
-        vadMode,
+        vadMode: 'silero',
         whisperLanguage,
-        preferWebGpu: preferWebGpu && webGpuAvailable,
+        preferWebGpu,
         ortWasmBaseUrl: getOrtWasmBaseUrl(),
       };
 
-      // Zero-copy transfer of the Float32Array buffer into the Web Worker
       workerRef.current.postMessage(req, [extracted.pcm.buffer]);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setIsCancelled(true);
         setProgress({
           stage: 'cancelled',
           progress: 0,
@@ -426,95 +423,158 @@ export function App() {
     }
   };
 
-  const defaultModelDownloading = cacheStates[DEFAULT_MODEL_ID]?.status === 'downloading';
+  const handleDeleteHistoryItem = async (id: string) => {
+    const updated = await deleteHistoryEntry(id);
+    setHistoryItems(updated);
+  };
+
+  const handleClearHistory = async () => {
+    await clearHistory();
+    setHistoryItems([]);
+  };
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <Header
-        lang={lang}
-        onLangChange={handleLangChange}
-        t={t}
-        webGpuAvailable={webGpuAvailable}
-        isOffline={isOffline}
-        canInstallPwa={Boolean(installPrompt)}
-        onInstallPwa={() => void handleInstallPwa()}
-      />
+    <TooltipProvider delayDuration={200}>
+      <div className="flex min-h-screen flex-col">
+        <Header
+          lang={lang}
+          onLangChange={handleLangChange}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          t={t}
+          historyCount={historyItems.length}
+          onOpenHistory={() => setHistoryOpen(true)}
+          canInstallPwa={Boolean(installPrompt)}
+          onInstallPwa={() => void handleInstallPwa()}
+        />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-8 sm:px-6">
-        {/* Hero */}
-        <section className="space-y-3">
-          <h2 className="bg-gradient-to-r from-white via-slate-100 to-indigo-200 bg-clip-text text-2xl font-bold tracking-tight text-transparent sm:text-3xl">
-            {t.heroTitle}
-          </h2>
-          <p className="max-w-3xl text-sm leading-relaxed text-slate-400 sm:text-base">
-            {t.heroDescription}
-          </p>
+        <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-7 sm:px-6 sm:py-10">
+          {/* Concise human-centered intro right above the dropzone */}
+          <section className="space-y-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              {t.heroTitle}
+            </h1>
+            <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
+              {t.heroSubtitle}
+            </p>
+          </section>
 
-          {defaultModelDownloading && (
-            <div className="inline-flex items-center gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3.5 py-2 text-xs text-indigo-200">
-              <Info className="h-4 w-4 shrink-0 text-indigo-400" />
-              <span>{t.autoPreloadNotice}</span>
-            </div>
+          {/* First-screen workspace: upload + mic + compact model/WebGPU bar */}
+          <FileDropzone
+            t={t}
+            selectedFile={selectedFile}
+            activeModel={activeModel}
+            activeModelCache={activeModelCache}
+            isRunning={isRunning}
+            whisperLanguage={whisperLanguage}
+            preferWebGpu={preferWebGpu}
+            onFileSelected={setSelectedFile}
+            onOpenModelModal={() => setModelModalOpen(true)}
+            onWhisperLanguageChange={setWhisperLanguage}
+            onPreferWebGpuChange={setPreferWebGpu}
+            onStart={() => void handleStart()}
+            onCancel={handleCancel}
+          />
+
+          {/* Live progress & counters */}
+          <ProgressPanel t={t} progress={progress} segments={liveSegments} />
+
+          {/* Preview-focused result card with statistics & multi-format downloads */}
+          <ResultCard t={t} result={result} />
+
+          {/* Subtle recent history strip when idle */}
+          {!isRunning && historyItems.length > 0 && (
+            <section className="pt-2">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <History className="size-3.5" />
+                  {t.historyTitle}
+                </span>
+                {historyItems.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(true)}
+                    className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                  >
+                    {t.historyButton} ({historyItems.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {historyItems.slice(0, 3).map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => setResult(entry.result)}
+                    className="flex cursor-pointer flex-col justify-between rounded-xl border bg-card p-3 text-left transition hover:border-primary/50"
+                  >
+                    <p className="truncate text-xs font-semibold">{entry.result.fileName}</p>
+                    <p className="mt-1 line-clamp-1 text-[11px] text-muted-foreground">
+                      {entry.previewText}
+                    </p>
+                    <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                      <span>
+                        {entry.wordCount} {t.wordsShort}
+                      </span>
+                      <span>·</span>
+                      <span>{formatHms(entry.result.durationSec)}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
-        </section>
+        </main>
 
-        {/* Step 1: Model Selection with Pros & Cons */}
-        <ModelSelector
+        <footer className="mt-auto border-t py-4 text-xs text-muted-foreground">
+          <div className="mx-auto flex max-w-4xl items-center justify-between px-4 sm:px-6">
+            <span>GigaTranscribe</span>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 font-medium text-foreground/80 transition hover:text-primary"
+            >
+              <GithubIcon className="size-3.5" />
+              github.com/VibeXAI/giga-transcribe
+            </a>
+          </div>
+        </footer>
+
+        {/* Model Selection Table Modal */}
+        <ModelPickerModal
+          open={modelModalOpen}
+          onOpenChange={setModelModalOpen}
           lang={lang}
           t={t}
           selectedModelId={selectedModelId}
           cacheStates={cacheStates}
           disabled={isRunning}
-          storageUsageBytes={storageUsageBytes}
-          onSelectModel={setSelectedModelId}
+          onSelectModel={(modelId) => {
+            setSelectedModelId(modelId);
+            if (cacheStates[modelId]?.status === 'idle' && navigator.onLine) {
+              triggerPreload(modelId);
+            }
+          }}
           onDownloadModel={triggerPreload}
           onCancelDownload={handleCancelDownload}
           onDeleteCache={(id) => void handleDeleteCache(id)}
         />
 
-        {/* Step 2: File / Microphone Input & Settings */}
-        <FileDropzone
+        {/* Client-side History Drawer */}
+        <HistorySheet
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          lang={lang}
           t={t}
-          selectedFile={selectedFile}
-          activeModel={activeModel}
-          isRunning={isRunning}
-          vadMode={vadMode}
-          whisperLanguage={whisperLanguage}
-          preferWebGpu={preferWebGpu}
-          webGpuAvailable={webGpuAvailable}
-          onFileSelected={setSelectedFile}
-          onVadModeChange={setVadMode}
-          onWhisperLanguageChange={setWhisperLanguage}
-          onPreferWebGpuChange={setPreferWebGpu}
-          onStart={() => void handleStart()}
-          onCancel={handleCancel}
+          items={historyItems}
+          onSelectEntry={(entry) => setResult(entry.result)}
+          onDeleteEntry={(id) => void handleDeleteHistoryItem(id)}
+          onClearAll={() => void handleClearHistory()}
         />
-
-        {/* Live Progress */}
-        <ProgressPanel t={t} progress={progress} segmentCount={segments.length} />
-
-        {/* Step 3: Live Transcript & Multi-Format Export */}
-        <TranscriptView
-          t={t}
-          segments={segments}
-          result={result}
-          isCancelled={isCancelled}
-          onClear={() => {
-            setSegments([]);
-            setResult(null);
-            setIsCancelled(false);
-            setProgress({ stage: 'idle', progress: 0, message: '' });
-          }}
-        />
-      </main>
-
-      <footer className="mt-8 border-t border-slate-800/80 py-5 text-center text-xs text-slate-500">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
-          <span>{t.footerNote}</span>
-          <span className="text-slate-400">{t.githubLink}</span>
-        </div>
-      </footer>
-    </div>
+      </div>
+    </TooltipProvider>
   );
 }
 

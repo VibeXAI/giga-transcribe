@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
@@ -9,12 +9,15 @@ import { VitePWA } from 'vite-plugin-pwa';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ORT_DIST_DIR = resolve(__dirname, 'node_modules/onnxruntime-web/dist');
 
+const ORT_SAME_ORIGIN_MJS_FILES = [
+  'ort-wasm-simd-threaded.jsep.mjs',
+  'ort-wasm-simd-threaded.mjs',
+];
+
 /**
- * In `vite dev`, serves ONNX Runtime Web WASM/MJS binaries locally from /ort/ for instant dev startup.
- * In `vite build`, strips duplicated auto-emitted 29 MB ORT WASM assets from dist/assets/ so the
- * static output stays tiny (< 2 MB) and deploys cleanly to Cloudflare Pages (25 MiB file limit),
- * GitHub Pages, Netlify, and Vercel. Production loads ORT WASM from jsDelivr (cached offline by PWA)
- * or a custom VITE_ORT_WASM_URL.
+ * Serves ONNX Runtime Web assets from `/ort/` in dev/preview, copies the tiny (72 KB)
+ * `.mjs` pthread worker glue into `dist/ort/` so multi-threaded WASM workers stay same-origin,
+ * and strips redundant auto-emitted 29 MB `.wasm` bundles from `dist/assets/`.
  */
 function ortRuntimePlugin(): Plugin {
   return {
@@ -47,6 +50,17 @@ function ortRuntimePlugin(): Plugin {
         }
       }
     },
+    writeBundle(options) {
+      const outDir = options.dir ?? resolve(__dirname, 'dist');
+      const targetDir = join(outDir, 'ort');
+      mkdirSync(targetDir, { recursive: true });
+      for (const file of ORT_SAME_ORIGIN_MJS_FILES) {
+        const src = join(ORT_DIST_DIR, file);
+        if (existsSync(src)) {
+          copyFileSync(src, join(targetDir, file));
+        }
+      }
+    },
   };
 }
 
@@ -58,6 +72,9 @@ const COOP_COEP_HEADERS = {
 export default defineConfig({
   base: './',
   resolve: {
+    alias: {
+      '@': resolve(__dirname, './src'),
+    },
     dedupe: ['onnxruntime-web'],
   },
   plugins: [
@@ -68,12 +85,12 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'GigaTranscribe Web',
+        name: 'GigaTranscribe',
         short_name: 'GigaTranscribe',
         description:
-          '100% private, offline-capable AI audio & video transcription in your browser powered by GigaAM v3, Whisper, and Silero VAD.',
-        theme_color: '#0b0f19',
-        background_color: '#0b0f19',
+          'Convert video, audio, and voice recordings into text and subtitles right in your browser.',
+        theme_color: '#ea580c',
+        background_color: '#09090b',
         display: 'standalone',
         start_url: './',
         scope: './',
@@ -87,7 +104,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,woff2}'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/onnxruntime-web@.*\/dist\/.*\.(wasm|mjs)$/,

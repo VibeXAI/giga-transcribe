@@ -1,18 +1,29 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru" suppressHydrationWarning>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0f19" />
+    <meta name="theme-color" content="#ea580c" />
     <meta
       name="description"
-      content="100% private, browser-based audio & video transcription powered by GigaAM v3, Whisper, and Silero VAD. Zero backend, works offline."
+      content="Перевод видео и аудио в готовый текст и субтитры прямо в браузере."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="apple-touch-icon" href="./favicon.svg" />
-    <title>GigaTranscribe Web — Local AI Audio & Video Transcription</title>
+    <title>GigaTranscribe — Перевод аудио и видео в текст</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('giga_transcribe_theme');
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = saved ? saved === 'dark' : prefersDark;
+          if (dark) document.documentElement.classList.add('dark');
+          else document.documentElement.classList.remove('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+  <body class="bg-background text-foreground antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,23 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1e1b4b"/>
-      <stop offset="50%" stop-color="#312e81"/>
-      <stop offset="100%" stop-color="#0f172a"/>
-    </linearGradient>
-    <linearGradient id="wave" x1="96" y1="128" x2="416" y2="384" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="50%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#c084fc"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <g stroke="url(#wave)" stroke-width="28" stroke-linecap="round">
-    <line x1="112" y1="224" x2="112" y2="288"/>
-    <line x1="168" y1="168" x2="168" y2="344"/>
-    <line x1="224" y1="116" x2="224" y2="396"/>
-    <line x1="280" y1="152" x2="280" y2="360"/>
-    <line x1="336" y1="196" x2="336" y2="316"/>
-    <line x1="392" y1="228" x2="392" y2="284"/>
+  <rect width="512" height="512" rx="112" fill="#ea580c"/>
+  <g stroke="#ffffff" stroke-width="32" stroke-linecap="round">
+    <line x1="116" y1="224" x2="116" y2="288"/>
+    <line x1="172" y1="168" x2="172" y2="344"/>
+    <line x1="228" y1="116" x2="228" y2="396"/>
+    <line x1="284" y1="152" x2="284" y2="360"/>
+    <line x1="340" y1="196" x2="340" y2="316"/>
+    <line x1="396" y1="228" x2="396" y2="284"/>
   </g>
 </svg>

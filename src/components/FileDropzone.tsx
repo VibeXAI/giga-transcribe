@@ -1,29 +1,41 @@
 import {
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
   FileAudio,
   FileVideo,
+  Loader2,
   Mic,
   Play,
-  Settings2,
   Square,
   Upload,
-  XCircle,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { Translations } from '../i18n/translations';
-import { formatBytes } from '../lib/audio';
-import type { ModelSpec, VadMode } from '../lib/types';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type { Translations } from '@/i18n/translations';
+import { formatBytes } from '@/lib/audio';
+import type { ModelCacheState, ModelSpec } from '@/lib/types';
 
 interface FileDropzoneProps {
   t: Translations;
   selectedFile: File | null;
   activeModel: ModelSpec;
+  activeModelCache: ModelCacheState;
   isRunning: boolean;
-  vadMode: VadMode;
   whisperLanguage: string;
   preferWebGpu: boolean;
-  webGpuAvailable: boolean;
   onFileSelected: (file: File) => void;
-  onVadModeChange: (mode: VadMode) => void;
+  onOpenModelModal: () => void;
   onWhisperLanguageChange: (lang: string) => void;
   onPreferWebGpuChange: (val: boolean) => void;
   onStart: () => void;
@@ -32,27 +44,26 @@ interface FileDropzoneProps {
 
 const WHISPER_LANGUAGES = [
   { code: 'auto', label: 'Auto' },
-  { code: 'russian', label: 'Русский (Russian)' },
+  { code: 'russian', label: 'Русский' },
   { code: 'english', label: 'English' },
-  { code: 'german', label: 'Deutsch (German)' },
-  { code: 'spanish', label: 'Español (Spanish)' },
-  { code: 'french', label: 'Français (French)' },
-  { code: 'ukrainian', label: 'Українська (Ukrainian)' },
-  { code: 'chinese', label: '中文 (Chinese)' },
-  { code: 'japanese', label: '日本語 (Japanese)' },
+  { code: 'german', label: 'Deutsch' },
+  { code: 'spanish', label: 'Español' },
+  { code: 'french', label: 'Français' },
+  { code: 'ukrainian', label: 'Українська' },
+  { code: 'chinese', label: '中文' },
+  { code: 'japanese', label: '日本語' },
 ];
 
 export function FileDropzone({
   t,
   selectedFile,
   activeModel,
+  activeModelCache,
   isRunning,
-  vadMode,
   whisperLanguage,
   preferWebGpu,
-  webGpuAvailable,
   onFileSelected,
-  onVadModeChange,
+  onOpenModelModal,
   onWhisperLanguageChange,
   onPreferWebGpuChange,
   onStart,
@@ -61,11 +72,11 @@ export function FileDropzone({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
 
   const [isDragging, setIsDragging] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
-  const timerRef = useRef<number | null>(null);
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -77,8 +88,8 @@ export function FileDropzone({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
           : '';
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
@@ -95,7 +106,7 @@ export function FileDropzone({
         });
         const ext = blob.type.includes('mp4') ? 'm4a' : 'webm';
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const file = new File([blob], `recording-${stamp}.${ext}`, { type: blob.type });
+        const file = new File([blob], `voice-${stamp}.${ext}`, { type: blob.type });
         onFileSelected(file);
         setIsRecording(false);
         setRecordSeconds(0);
@@ -126,180 +137,217 @@ export function FileDropzone({
     (selectedFile.type.startsWith('video/') ||
       /\.(mp4|mkv|mov|webm|avi|m4v|ts|flv|mpeg|mpg)$/i.test(selectedFile.name));
 
+  const dlPct = Math.round(activeModelCache.progress * 100);
+
   return (
-    <section className="rounded-2xl border border-slate-800/90 bg-slate-900/55 p-5 shadow-xl shadow-black/20">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold text-white">{t.inputTitle}</h2>
-        <span className="text-xs text-slate-400">
-          {t.modelSelected}: <strong className="text-indigo-300">{activeModel.shortName}</strong>
-        </span>
-      </div>
+    <Card className="gap-0 overflow-hidden py-0 shadow-sm">
+      <CardContent className="p-4 sm:p-5">
+        {/* Main Dropzone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isRunning) setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            if (!isRunning) handleFiles(e.dataTransfer.files);
+          }}
+          onClick={() => {
+            if (!isRunning && !isRecording && !selectedFile) {
+              inputRef.current?.click();
+            }
+          }}
+          className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition sm:py-10 ${
+            !selectedFile && !isRunning && !isRecording ? 'cursor-pointer' : ''
+          } ${
+            isDragging
+              ? 'border-primary bg-primary/6'
+              : selectedFile
+                ? 'border-border bg-muted/30'
+                : 'border-border hover:border-primary/50 hover:bg-muted/25'
+          }`}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            className="hidden"
+            disabled={isRunning}
+            accept="audio/*,video/*,.mp4,.mkv,.mov,.webm,.avi,.mp3,.wav,.m4a,.ogg,.flac,.opus,.aac,.ts"
+            onChange={(e) => handleFiles(e.target.files)}
+          />
 
-      {/* Drop area */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!isRunning) setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsDragging(false);
-          if (!isRunning) handleFiles(e.dataTransfer.files);
-        }}
-        className={`relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition ${
-          isDragging
-            ? 'border-indigo-400 bg-indigo-500/10'
-            : selectedFile
-              ? 'border-slate-700 bg-slate-950/60'
-              : 'border-slate-700/80 bg-slate-950/40 hover:border-slate-600'
-        }`}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          className="hidden"
-          disabled={isRunning}
-          accept="audio/*,video/*,.mp4,.mkv,.mov,.webm,.avi,.mp3,.wav,.m4a,.ogg,.flac,.opus,.aac,.ts"
-          onChange={(e) => handleFiles(e.target.files)}
-        />
-
-        {selectedFile ? (
-          <div className="flex flex-col items-center gap-2">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300">
-              {isVideo ? <FileVideo className="h-6 w-6" /> : <FileAudio className="h-6 w-6" />}
+          {selectedFile ? (
+            <div className="flex flex-col items-center gap-2">
+              <div className="flex size-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                {isVideo ? <FileVideo className="size-5" /> : <FileAudio className="size-5" />}
+              </div>
+              <div className="max-w-md truncate text-sm font-semibold">
+                {selectedFile.name}
+              </div>
+              <div className="text-xs text-muted-foreground">{formatBytes(selectedFile.size)}</div>
             </div>
-            <div className="max-w-md truncate text-sm font-semibold text-white">
-              {selectedFile.name}
-            </div>
-            <div className="text-xs text-slate-400">
-              {formatBytes(selectedFile.size)} · {t.fileReady}
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-800/90 text-indigo-300">
-              <Upload className="h-6 w-6" />
-            </div>
-            <p className="mt-3 text-sm font-medium text-white">{t.dropzoneTitle}</p>
-            <p className="mt-1 text-xs text-slate-400">{t.dropzoneSubtitle}</p>
-            <p className="mt-2 text-[11px] font-mono text-slate-500">{t.dropzoneFormats}</p>
-          </>
-        )}
-
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-          <button
-            type="button"
-            disabled={isRunning || isRecording}
-            onClick={() => inputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-white transition hover:border-slate-500 hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
-          >
-            <Upload className="h-4 w-4" />
-            {selectedFile ? t.changeFile : t.pickFile}
-          </button>
-
-          {!isRecording ? (
-            <button
-              type="button"
-              disabled={isRunning}
-              onClick={() => void startRecording()}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-40 cursor-pointer"
-            >
-              <Mic className="h-4 w-4 text-rose-400" />
-              {t.recordMic}
-            </button>
           ) : (
-            <button
-              type="button"
-              onClick={stopRecording}
-              className="inline-flex items-center gap-2 rounded-xl border border-rose-500/60 bg-rose-500/20 px-4 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/30 cursor-pointer"
-            >
-              <Square className="h-3.5 w-3.5 fill-rose-400 text-rose-400 animate-pulse" />
-              {t.stopMic} ({recordSeconds}s)
-            </button>
+            <>
+              <div className="flex size-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                <Upload className="size-5" />
+              </div>
+              <p className="mt-3 text-base font-medium">{t.dropzoneTitle}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t.dropzoneHint}</p>
+            </>
           )}
-        </div>
-      </div>
 
-      {/* Options + Run Action */}
-      <div className="mt-4 flex flex-col gap-4 rounded-xl border border-slate-800/80 bg-slate-950/50 p-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {/* VAD mode */}
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
-              <Settings2 className="h-3.5 w-3.5 text-slate-400" />
-              {t.vadLabel}
-            </span>
-            <select
-              disabled={isRunning}
-              value={vadMode}
-              onChange={(e) => onVadModeChange(e.target.value as VadMode)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-indigo-500 disabled:opacity-50"
+          <div
+            className="mt-4 flex flex-wrap items-center justify-center gap-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRunning || isRecording}
+              onClick={() => inputRef.current?.click()}
+              className="cursor-pointer"
             >
-              <option value="silero">{t.vadSilero}</option>
-              <option value="fixed">{t.vadFixed}</option>
-            </select>
-          </label>
+              <Upload className="size-3.5" />
+              {selectedFile ? t.changeFile : t.pickFile}
+            </Button>
 
-          {/* Whisper language selector */}
-          {activeModel.supportsLanguageSelect && (
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium text-slate-300">{t.whisperLangLabel}</span>
-              <select
+            {!isRecording ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isRunning}
+                onClick={() => void startRecording()}
+                className="cursor-pointer"
+              >
+                <Mic className="size-3.5 text-primary" />
+                {t.recordMic}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={stopRecording}
+                className="cursor-pointer"
+              >
+                <Square className="size-3 fill-current animate-pulse" />
+                {t.stopMic} ({recordSeconds}s)
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Compact Controls Footer */}
+        <div className="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Active Model Selector Button -> opens modal */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isRunning}
+              onClick={onOpenModelModal}
+              className="cursor-pointer gap-2"
+            >
+              <span className="text-muted-foreground">{t.activeModelLabel}:</span>
+              <span className="font-semibold text-foreground">{activeModel.shortName}</span>
+              {activeModelCache.status === 'cached' && (
+                <CheckCircle2 className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+              )}
+              {activeModelCache.status === 'downloading' && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                  <Loader2 className="size-3 animate-spin" />
+                  {dlPct}%
+                </span>
+              )}
+              <ChevronDown className="size-3.5 text-muted-foreground" />
+            </Button>
+
+            {/* Whisper Language selector (only for multilingual Whisper models) */}
+            {activeModel.supportsLanguageSelect && (
+              <Select
                 disabled={isRunning}
                 value={whisperLanguage}
-                onChange={(e) => onWhisperLanguageChange(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-indigo-500 disabled:opacity-50"
+                onValueChange={onWhisperLanguageChange}
               >
-                {WHISPER_LANGUAGES.map((item) => (
-                  <option key={item.code} value={item.code}>
-                    {item.code === 'auto' ? t.whisperLangAuto : item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                <SelectTrigger size="sm" className="w-[155px] text-xs">
+                  <SelectValue placeholder={t.whisperLangLabel} />
+                </SelectTrigger>
+                <SelectContent>
+                  {WHISPER_LANGUAGES.map((item) => (
+                    <SelectItem key={item.code} value={item.code} className="text-xs">
+                      {item.code === 'auto' ? t.whisperLangAuto : item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
 
-          {/* WebGPU toggle */}
-          <label className="flex items-start gap-2.5 rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              disabled={isRunning || !webGpuAvailable}
-              checked={preferWebGpu && webGpuAvailable}
-              onChange={(e) => onPreferWebGpuChange(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-indigo-500"
-            />
-            <span>
-              <span className="block font-medium text-slate-200">{t.webGpuToggle}</span>
-              <span className="block text-[11px] text-slate-400">{t.webGpuHint}</span>
-            </span>
-          </label>
-        </div>
+            {/* WebGPU Checkbox + ? Help Popover */}
+            <div className="inline-flex items-center gap-1.5">
+              <label
+                htmlFor="webgpu-checkbox"
+                className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium select-none"
+              >
+                <Checkbox
+                  id="webgpu-checkbox"
+                  disabled={isRunning}
+                  checked={preferWebGpu}
+                  onCheckedChange={(checked) => onPreferWebGpuChange(checked === true)}
+                />
+                <span>{t.webGpuLabel}</span>
+              </label>
 
-        {/* Start / Cancel button */}
-        <div className="flex shrink-0 items-center gap-2">
-          {!isRunning ? (
-            <button
-              type="button"
-              disabled={!selectedFile || isRecording}
-              onClick={onStart}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition hover:from-indigo-500 hover:to-violet-500 disabled:cursor-not-allowed disabled:opacity-40 lg:w-auto cursor-pointer"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              {t.startTranscribe}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/60 bg-rose-500/20 px-6 py-2.5 text-sm font-semibold text-rose-200 transition hover:bg-rose-500/30 lg:w-auto cursor-pointer"
-            >
-              <XCircle className="h-4 w-4" />
-              {t.cancelTranscribe}
-            </button>
-          )}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                    aria-label={t.webGpuHelpTitle}
+                  >
+                    <CircleHelp className="size-3.5" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent side="top" align="start" className="w-72 space-y-1.5 text-xs">
+                  <p className="font-semibold text-foreground">{t.webGpuHelpTitle}</p>
+                  <p className="leading-relaxed text-muted-foreground">{t.webGpuHelpText}</p>
+                </PopoverContent>
+              </Popover>
+            </div>
+          </div>
+
+          {/* Primary Action Button */}
+          <div className="sm:ml-auto">
+            {!isRunning ? (
+              <Button
+                type="button"
+                size="default"
+                disabled={!selectedFile || isRecording}
+                onClick={onStart}
+                className="w-full cursor-pointer font-semibold sm:w-auto"
+              >
+                <Play className="size-4 fill-current" />
+                {t.startTranscribe}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="destructive"
+                size="default"
+                onClick={onCancel}
+                className="w-full cursor-pointer font-semibold sm:w-auto"
+              >
+                <Square className="size-3.5 fill-current" />
+                {t.cancelTranscribe}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
-    </section>
+      </CardContent>
+    </Card>
   );
 }

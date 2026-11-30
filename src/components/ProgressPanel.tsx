@@ -1,20 +1,27 @@
-import { AlertTriangle, CheckCircle2, Clock, Cpu, Gauge, Loader2, Sparkles } from 'lucide-react';
-import type { Translations } from '../i18n/translations';
-import { formatHms } from '../lib/exporters';
-import type { PipelineProgress, PipelineStage } from '../lib/types';
+import { AlertCircle, Clock, Gauge, Loader2 } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Progress } from '@/components/ui/progress';
+import type { Translations } from '@/i18n/translations';
+import { formatHms } from '@/lib/exporters';
+import { computeTranscriptStats } from '@/lib/stats';
+import type { PipelineProgress, PipelineStage, TranscriptSegment } from '@/lib/types';
 
 interface ProgressPanelProps {
   t: Translations;
   progress: PipelineProgress;
-  segmentCount: number;
+  segments: TranscriptSegment[];
 }
 
-const ORDERED_STAGES: PipelineStage[] = ['extract', 'vad', 'load_model', 'transcribe'];
+export function ProgressPanel({ t, progress, segments }: ProgressPanelProps) {
+  if (
+    progress.stage === 'idle' ||
+    progress.stage === 'done' ||
+    progress.stage === 'cancelled'
+  ) {
+    return null;
+  }
 
-export function ProgressPanel({ t, progress, segmentCount }: ProgressPanelProps) {
-  if (progress.stage === 'idle') return null;
-
-  const stageLabel: Record<PipelineStage, string> = {
+  const stageLabels: Record<PipelineStage, string> = {
     idle: '',
     extract: t.stageExtract,
     vad: t.stageVad,
@@ -25,120 +32,81 @@ export function ProgressPanel({ t, progress, segmentCount }: ProgressPanelProps)
     error: t.stageError,
   };
 
-  const pct = Math.min(100, Math.max(0, Math.round(progress.progress * 100)));
-  const isError = progress.stage === 'error';
-  const isDone = progress.stage === 'done';
-  const isCancelled = progress.stage === 'cancelled';
-  const isActive = !isError && !isDone && !isCancelled;
+  if (progress.stage === 'error') {
+    return (
+      <Card className="border-destructive/40 bg-destructive/5 py-0">
+        <CardContent className="flex items-start gap-3 p-4 text-sm">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div>
+            <p className="font-semibold text-destructive">{t.stageError}</p>
+            {progress.message && (
+              <p className="mt-0.5 text-xs text-muted-foreground">{progress.message}</p>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
 
-  const activeIdx = ORDERED_STAGES.indexOf(progress.stage);
+  const pct = Math.min(100, Math.max(2, Math.round(progress.progress * 100)));
+  const stats = computeTranscriptStats(segments);
 
   return (
-    <section
-      className={`rounded-2xl border p-4 transition ${
-        isError
-          ? 'border-rose-500/40 bg-rose-950/20'
-          : isDone
-            ? 'border-emerald-500/35 bg-emerald-950/15'
-            : isCancelled
-              ? 'border-amber-500/35 bg-amber-950/15'
-              : 'border-indigo-500/35 bg-slate-900/75'
-      }`}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          {isActive && <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />}
-          {isDone && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-          {(isError || isCancelled) && (
-            <AlertTriangle
-              className={`h-4 w-4 ${isError ? 'text-rose-400' : 'text-amber-400'}`}
-            />
-          )}
-          <span className="text-sm font-semibold text-white">
-            {progress.message || stageLabel[progress.stage]}
-          </span>
-        </div>
+    <Card className="py-0 shadow-xs">
+      <CardContent className="space-y-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Loader2 className="size-4 animate-spin text-primary" />
+            <span className="text-sm font-medium">{stageLabels[progress.stage]}</span>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-          {progress.backend && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium uppercase text-sky-300">
-              {progress.backend === 'webgpu' ? (
-                <Sparkles className="h-3 w-3" />
-              ) : (
-                <Cpu className="h-3 w-3" />
-              )}
-              {progress.backend}
-            </span>
-          )}
-          {progress.speedX !== undefined && progress.speedX > 0 && (
-            <span className="inline-flex items-center gap-1">
-              <Gauge className="h-3.5 w-3.5 text-sky-400" />
-              {t.speedLabel}: <strong className="text-white">{progress.speedX.toFixed(1)}x</strong>
-            </span>
-          )}
-          {progress.etaSec !== undefined && progress.etaSec > 0 && isActive && (
-            <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-indigo-400" />
-              {t.etaLabel}: <strong className="text-white">{formatHms(progress.etaSec)}</strong>
-            </span>
-          )}
-          {segmentCount > 0 && (
-            <span>
-              {t.segmentsCount}: <strong className="text-white">{segmentCount}</strong>
-            </span>
-          )}
-          {!isError && <span className="font-mono font-semibold text-indigo-300">{pct}%</span>}
-        </div>
-      </div>
-
-      {/* Progress bar */}
-      {!isError && (
-        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-          <div
-            className={`h-full rounded-full transition-all duration-200 ${
-              isDone
-                ? 'bg-emerald-500'
-                : isCancelled
-                  ? 'bg-amber-500'
-                  : 'bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-400'
-            }`}
-            style={{ width: `${Math.max(isActive ? 2 : 0, pct)}%` }}
-          />
-        </div>
-      )}
-
-      {/* Stage pills */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {ORDERED_STAGES.map((stage, idx) => {
-            const completed = isDone || (activeIdx > idx && activeIdx !== -1);
-            const current = stage === progress.stage;
-            return (
-              <span
-                key={stage}
-                className={`rounded-md px-2 py-0.5 ${
-                  current
-                    ? 'bg-indigo-500/20 font-semibold text-indigo-300'
-                    : completed
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-slate-800/70 text-slate-500'
-                }`}
-              >
-                {idx + 1}. {stage === 'extract' ? 'Audio' : stage === 'vad' ? 'VAD' : stage === 'load_model' ? 'Model' : 'ASR'}
+          <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+            {progress.currentChunk !== undefined && progress.totalChunks !== undefined && (
+              <span>
+                {progress.currentChunk} / {progress.totalChunks}
               </span>
-            );
-          })}
+            )}
+            <span className="font-semibold text-foreground">{pct}%</span>
+          </div>
         </div>
 
-        {progress.currentChunk !== undefined && progress.totalChunks !== undefined && (
-          <span className="font-mono">
-            {progress.currentChunk}/{progress.totalChunks}
-            {progress.audioPosSec !== undefined && progress.audioDurationSec !== undefined
-              ? ` · ${formatHms(progress.audioPosSec)} / ${formatHms(progress.audioDurationSec)}`
-              : ''}
-          </span>
-        )}
-      </div>
-    </section>
+        <Progress value={pct} className="h-2" />
+
+        {/* Live counters */}
+        <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+          <div className="rounded-lg border bg-muted/35 px-3 py-2">
+            <div className="text-[11px] text-muted-foreground">{t.statWords}</div>
+            <div className="text-sm font-semibold tabular-nums">{stats.wordCount}</div>
+          </div>
+
+          <div className="rounded-lg border bg-muted/35 px-3 py-2">
+            <div className="text-[11px] text-muted-foreground">{t.statSentences}</div>
+            <div className="text-sm font-semibold tabular-nums">{stats.sentenceCount}</div>
+          </div>
+
+          <div className="rounded-lg border bg-muted/35 px-3 py-2">
+            <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Gauge className="size-3" />
+              {t.statSpeed}
+            </div>
+            <div className="text-sm font-semibold tabular-nums">
+              {progress.speedX && progress.speedX > 0 ? `${progress.speedX.toFixed(1)}×` : '—'}
+            </div>
+          </div>
+
+          <div className="rounded-lg border bg-muted/35 px-3 py-2">
+            <div className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Clock className="size-3" />
+              {t.statEta}
+            </div>
+            <div className="text-sm font-semibold tabular-nums">
+              {progress.etaSec !== undefined && progress.etaSec > 0
+                ? formatHms(progress.etaSec)
+                : '—'}
+            </div>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -5,6 +5,17 @@ export interface GigaAmVocab {
 }
 
 /**
+ * Check whether an output tensor buffer contains NaN or Infinity (e.g. from broken WebGPU INT8 drivers).
+ */
+export function hasNonFiniteValues(data: Float32Array, checkLimit = 512): boolean {
+  const n = Math.min(data.length, checkLimit);
+  for (let i = 0; i < n; i++) {
+    if (!Number.isFinite(data[i])) return true;
+  }
+  return false;
+}
+
+/**
  * Parse `istupakov/gigaam-v3-onnx` vocabulary text files (`<token> <id>` per line).
  */
 export function parseGigaAmVocab(vocabText: string): GigaAmVocab {
@@ -69,10 +80,10 @@ export function greedyDecodeCtc(
 
   for (let t = 0; t < steps; t++) {
     const base = t * vocabSize;
-    let bestId = 0;
-    let bestVal = logProbs[base];
+    let bestId = vocab.blankId;
+    let bestVal = Number.NEGATIVE_INFINITY;
 
-    for (let v = 1; v < vocabSize; v++) {
+    for (let v = 0; v < vocabSize; v++) {
       const val = logProbs[base + v];
       if (val > bestVal) {
         bestVal = val;

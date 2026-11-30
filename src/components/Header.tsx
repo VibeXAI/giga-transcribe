@@ -1,13 +1,21 @@
-import { AudioLines, Cpu, Download, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
-import type { Translations } from '../i18n/translations';
-import type { Language } from '../lib/types';
+import { AudioLines, Download, History, Moon, Sun } from 'lucide-react';
+import { GithubIcon } from '@/components/GithubIcon';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import type { Translations } from '@/i18n/translations';
+import type { ThemeMode } from '@/lib/theme';
+import type { Language } from '@/lib/types';
+
+const GITHUB_REPO_URL = 'https://github.com/VibeXAI/giga-transcribe';
 
 interface HeaderProps {
   lang: Language;
   onLangChange: (lang: Language) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
   t: Translations;
-  webGpuAvailable: boolean;
-  isOffline: boolean;
+  historyCount: number;
+  onOpenHistory: () => void;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
 }
@@ -15,95 +23,109 @@ interface HeaderProps {
 export function Header({
   lang,
   onLangChange,
+  theme,
+  onToggleTheme,
   t,
-  webGpuAvailable,
-  isOffline,
+  historyCount,
+  onOpenHistory,
   canInstallPwa,
   onInstallPwa,
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-sky-400 shadow-lg shadow-indigo-500/20">
-            <AudioLines className="h-5 w-5 text-white" />
+    <header className="sticky top-0 z-30 border-b bg-background/85 backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex items-center gap-2.5">
+          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+            <AudioLines className="size-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base font-semibold tracking-tight text-white sm:text-lg">
-                {t.appName}
-              </h1>
-              <span className="hidden items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 sm:inline-flex">
-                <ShieldCheck className="h-3 w-3" />
-                {t.privacyBadge}
-              </span>
-            </div>
-            <p className="text-xs text-slate-400">{t.appSubtitle}</p>
-          </div>
+          <span className="text-base font-semibold tracking-tight">{t.appName}</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {isOffline && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300">
-              <WifiOff className="h-3.5 w-3.5" />
-              {t.offlineReady}
-            </span>
-          )}
-
-          <span
-            className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium md:inline-flex ${
-              webGpuAvailable
-                ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
-                : 'border-slate-700 bg-slate-900 text-slate-300'
-            }`}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onOpenHistory}
+            className="cursor-pointer gap-1.5"
           >
-            {webGpuAvailable ? (
-              <Sparkles className="h-3.5 w-3.5" />
-            ) : (
-              <Cpu className="h-3.5 w-3.5" />
+            <History className="size-4 text-muted-foreground" />
+            <span className="hidden sm:inline">{t.historyButton}</span>
+            {historyCount > 0 && (
+              <Badge variant="secondary" className="h-5 min-w-5 px-1.5 text-[11px]">
+                {historyCount}
+              </Badge>
             )}
-            {webGpuAvailable ? t.backendWebGpu : t.backendWasm}
-          </span>
+          </Button>
 
           {canInstallPwa && (
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={onInstallPwa}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25 cursor-pointer"
+              className="hidden cursor-pointer gap-1.5 sm:inline-flex"
             >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t.installApp}</span>
-            </button>
+              <Download className="size-3.5" />
+              <span>{t.installApp}</span>
+            </Button>
           )}
 
+          {/* Language toggle */}
           <div
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-xs font-medium"
+            className="inline-flex h-8 items-center rounded-md border bg-muted/50 p-0.5 text-xs font-medium"
             role="group"
             aria-label="Language"
           >
             <button
               type="button"
-              onClick={() => onLangChange('en')}
-              className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
-                lang === 'en'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              EN
-            </button>
-            <button
-              type="button"
               onClick={() => onLangChange('ru')}
-              className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+              className={`h-7 cursor-pointer rounded-sm px-2 transition ${
                 lang === 'ru'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               RU
             </button>
+            <button
+              type="button"
+              onClick={() => onLangChange('en')}
+              className={`h-7 cursor-pointer rounded-sm px-2 transition ${
+                lang === 'en'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              EN
+            </button>
           </div>
+
+          {/* Theme toggle */}
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? t.themeLight : t.themeDark}
+            aria-label={theme === 'dark' ? t.themeLight : t.themeDark}
+            className="cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          </Button>
+
+          {/* GitHub link */}
+          <Button
+            asChild
+            variant="outline"
+            size="icon-sm"
+            title={t.githubLabel}
+            aria-label={t.githubLabel}
+          >
+            <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+              <GithubIcon className="size-4" />
+            </a>
+          </Button>
         </div>
       </div>
     </header>
